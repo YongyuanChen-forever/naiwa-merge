@@ -1,0 +1,25 @@
+[Unit]
+Description=Naiwa garden API
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=naiwa-farm
+StateDirectoryMode=0700
+UMask=0077
+Environment=FARM_DB=/var/lib/naiwa-farm/garden.sqlite
+Environment=PORT=8787
+EnvironmentFile=/etc/naiwa-farm.env
+WorkingDirectory=/opt/naiwa-farm
+ExecStart=/usr/bin/node /opt/naiwa-farm/server/index.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+Restart=on-failure
+RestartSec=8s
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

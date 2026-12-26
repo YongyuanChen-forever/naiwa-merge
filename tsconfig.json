@@ -1,0 +1,12 @@
+{
+  "extends": "./temp/tsconfig.cocos.json",
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["ES2017", "DOM"],
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true
+  },
+  "include": [
+    "assets/**/*.ts"
+  ]
+}

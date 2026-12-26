@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "e23f571e-aa20-47e9-830d-6745a4cfed93",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleName": "naiwa-orchard",
+    "bundleConfigID": "naiwa-characters-local",
+    "priority": 7
+  }
+}

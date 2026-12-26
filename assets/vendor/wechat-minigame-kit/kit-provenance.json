@@ -1,0 +1,59 @@
+{
+  "formatVersion": 1,
+  "name": "@local/wechat-minigame-kit",
+  "version": "0.1.0",
+  "modules": [
+    "share",
+    "store",
+    "rewarded-video"
+  ],
+  "files": [
+    {
+      "file": "src/share.js",
+      "sha256": "fa0a478556e678f8e02b8300f620dd2497617d76f6e55f718062a3d7822f1e40",
+      "bytes": 8004
+    },
+    {
+      "file": "src/share.d.ts",
+      "sha256": "e4e995908b1fc5fc77c27d47bb30c785b88d1ceb786c2ec25d3803bbd93cf5b4",
+      "bytes": 2097
+    },
+    {
+      "file": "src/store.js",
+      "sha256": "1a0473a9abb6cfdcea592cbef4255fdb490468eec671099ffcfb25b550501eba",
+      "bytes": 8754
+    },
+    {
+      "file": "src/store.d.ts",
+      "sha256": "06b8f118b0bf62ba90d8b890fa8aacb14b9faef54f67acba361761aef84abaa1",
+      "bytes": 1514
+    },
+    {
+      "file": "src/index.js",
+      "sha256": "346714805d60039fd9b59cc1baa0054ee4f116dcaca742e350c3afa19d2a56e6",
+      "bytes": 90
+    },
+    {
+      "file": "src/index.d.ts",
+      "sha256": "e9204fb1fb964711f3afcd47328304d4ffe1ed899a6f3b6a0b0573a89a2f2f5d",
+      "bytes": 50
+    },
+    {
+      "file": "package.json",
+      "sha256": "dff67d9c8aed71454c15df2540d76fe62c308d3a1bd1a6b625a432ba34019925",
+      "bytes": 139
+    },
+    {
+      "file": "src/rewarded-video.js",
+      "sha256": "a88675689316bb54f7a3a9cb1cc366d7203922c0081dc35e5a523c13a9c320f8",
+      "bytes": 5478,
+      "upstreamSha256": "d4ede71b2ed41fd8c4a26636c0fa9223a61535e58ccddcaacabb9151fa539989",
+      "localPatch": "Preload before one show; process close only after show resolves."
+    },
+    {
+      "file": "src/rewarded-video.d.ts",
+      "sha256": "b823d9636cd03d47a47fe77ba0425e8aa5ed583bb20776c430900d066594a2ab",
+      "bytes": 1248
+    }
+  ]
+}

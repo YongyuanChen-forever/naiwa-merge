@@ -1,0 +1,28 @@
+{
+  "seed": 1,
+  "winner": 0,
+  "shots": [
+    {"turn":0,"drag":[[0,0],[0,140]],"pull":100,"first":1,"pots":[5],"foul":""},
+    {"turn":0,"drag":[[0,0],[-35,-19]],"pull":35,"first":9,"pots":[9],"foul":""},
+    {"turn":0,"drag":[[0,0],[2,60]],"pull":52,"first":10,"pots":[],"foul":""},
+    {"turn":1,"drag":[[0,0],[27,-42]],"pull":43,"first":6,"pots":[6],"foul":""},
+    {"turn":1,"drag":[[0,0],[69,39]],"pull":69,"first":4,"pots":[1],"foul":""},
+    {"turn":1,"drag":[[0,0],[-45,4]],"pull":39,"first":7,"pots":[7],"foul":""},
+    {"turn":1,"drag":[[0,0],[71,-9]],"pull":62,"first":2,"pots":[],"foul":""},
+    {"turn":0,"drag":[[0,0],[16,35]],"pull":33,"first":11,"pots":[11],"foul":""},
+    {"turn":0,"drag":[[0,0],[47,-37]],"pull":52,"first":15,"pots":[],"foul":""},
+    {"turn":1,"drag":[[0,0],[-11,72]],"pull":63,"first":2,"pots":[],"foul":""},
+    {"turn":0,"drag":[[0,0],[31,-11]],"pull":29,"first":14,"pots":[14],"foul":""},
+    {"turn":0,"drag":[[0,0],[-42,20]],"pull":40,"first":12,"pots":[12],"foul":""},
+    {"turn":0,"drag":[[0,0],[39,55]],"pull":59,"first":10,"pots":[],"foul":""},
+    {"turn":1,"drag":[[0,0],[6,-62]],"pull":54,"first":4,"pots":[4],"foul":""},
+    {"turn":1,"drag":[[0,0],[57,-62]],"pull":73,"first":2,"pots":[],"foul":""},
+    {"turn":0,"drag":[[0,0],[-10,61]],"pull":54,"first":10,"pots":[10],"foul":""},
+    {"turn":0,"drag":[[0,0],[74,10]],"pull":65,"first":15,"pots":[],"foul":""},
+    {"turn":1,"drag":[[0,0],[-76,-10]],"pull":67,"first":2,"pots":[2],"foul":""},
+    {"turn":1,"drag":[[0,0],[42,73]],"pull":73,"first":3,"pots":[],"foul":""},
+    {"turn":0,"drag":[[0,0],[-23,-43]],"pull":42,"first":15,"pots":[15],"foul":""},
+    {"turn":0,"drag":[[0,0],[-13,21]],"pull":21,"first":13,"pots":[13],"foul":""},
+    {"turn":0,"drag":[[0,0],[27,-30]],"pull":35,"first":8,"pots":[8],"foul":""}
+  ]
+}

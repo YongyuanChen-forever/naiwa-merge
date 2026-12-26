@@ -1,0 +1,194 @@
+// Shared, server-clocked rules. Callers commit a snapshot only after the entire action succeeds.
+export const CROPS=[
+    {name:'萝卜',time:30,cost:3,sell:2,xp:4,level:1,color:'#FF813D'},
+    {name:'番茄',time:90,cost:6,sell:4,xp:7,level:1,color:'#F75837'},
+    {name:'玉米',time:300,cost:11,sell:7,xp:10,level:2,color:'#FFD250'},
+    {name:'草莓',time:900,cost:19,sell:12,xp:16,level:3,color:'#EF4160'},
+    {name:'南瓜',time:3600,cost:32,sell:20,xp:28,level:4,color:'#FA942A'},
+    {name:'西瓜',time:14400,cost:48,sell:32,xp:48,level:5,color:'#86CB62'},
+];
+export interface Plant {
+    crop:number; start:number; end:number; wet:boolean; fed:boolean; trouble:'weed'|'bug'|'';
+    cared:boolean; taken:string[];
+    visibleAt?:number; // Local neighbor's first ripe display for this planting.
+}
+export interface Ticket {id:number;i:number;qty:number;price:number}
+export interface PicnicTask {needs:readonly {i:number;qty:number}[];price:number;xp:number}
+export const PICNIC:readonly PicnicTask[]=[
+    {needs:[{i:0,qty:3}],price:17,xp:6},
+    {needs:[{i:1,qty:4}],price:37,xp:6},
+    {needs:[{i:0,qty:3},{i:2,qty:3}],price:59,xp:12},
+];
+export interface Farm {
+    level:number; xp:number; coins:number; seeds:number[]; stock:number[]; plots:(Plant|null)[];
+    dogUntil:number; bags:number; day:number; orders:number; log:string[]; picked:number; visits:number;
+    ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
+}
+export interface Action {type:string;slot?:number;crop?:number}
+export function makeFarm(now:number):Farm {
+    return {level:1,xp:0,coins:40,seeds:[6,3,0,0,0,0],stock:CROPS.map(()=>0),plots:Array(6).fill(null),
+        dogUntil:0,bags:2,day:-1,orders:0,log:[],picked:0,visits:0,ticket:issue(0,1),picnic:0};
+}
+export function cropAt(f:Farm,i:number,now:number,slot:number):Plant {
+    return {crop:i,start:now,end:now+CROPS[i].time*1000,wet:false,fed:false,cared:false,taken:[],
+        trouble:(slot+f.picked+i)%3===1?'bug':(slot+f.picked+i)%3===2?'weed':''};
+}
+export const dayOf=(ms:number)=>Math.floor((ms+28800000)/86400000);
+export const nextXp=(level:number)=>level*18;
+export const areaCost=(n:number)=>(n-5)*55;
+export const yieldOf=(p:Plant)=>4+Number(p.wet)+Number(p.cared)-Number(!!p.trouble)-p.taken.length;
+function issue(id:number,level:number):Ticket{
+    const n=CROPS.filter(c=>c.level<=level).length,i=id%n,qty=3+id%3;
+    return {id,i,qty,price:qty*CROPS[i].sell*2+5};
+}
+export function order(f:Farm):Ticket{
+    return f.ticket?.id===f.orders?f.ticket:issue(f.orders,f.level);
+}
+export function validOrders(f:Farm):boolean{
+    if(f.ticket===undefined&&f.picnic===undefined)return true;
+    const o=f.ticket,stage=f.picnic;
+    if(!o||o.id!==f.orders||stage===undefined||!Number.isInteger(stage)||stage<0||stage>PICNIC.length||
+        f.orders<Math.min(2,stage))return false;
+    // A ticket may have been issued before a level-up. Its price must still be authentic.
+    return CROPS.some(c=>{
+        if(c.level>f.level)return false;
+        const t=issue(o.id,c.level);
+        return o.i===t.i&&o.qty===t.qty&&o.price===t.price;
+    });
+}
+export function sharedPicnic(f:Farm){
+    const stage=f.picnic??0;
+    return stage<2&&stage===f.orders;
+}
+export function reservedStock(f:Farm){
+    const keep=CROPS.map(()=>0),o=order(f);
+    keep[o.i]=o.qty;
+    const task=PICNIC[f.picnic??0];
+    if(task&&!sharedPicnic(f))for(const {i,qty} of task.needs)keep[i]+=qty;
+    return keep;
+}
+export function extraValue(f:Farm){
+    const keep=reservedStock(f);
+    return f.stock.reduce((sum,n,i)=>sum+Math.max(0,n-keep[i])*CROPS[i].sell,0);
+}
+function deliver(f:Farm,a:Action){
+    const stage=f.picnic??0,o=order(f),shared=sharedPicnic(f);
+    const party=a.type==='picnic';
+    if(party)requireRule(a.slot===stage&&stage<PICNIC.length,'这份野餐已经交付');
+    else requireRule(a.slot===undefined||a.slot===o.id,'订单已更新，请重新查看');
+    const task=party?PICNIC[stage]:{needs:[o],price:o.price,xp:6};
+    // Check all ingredients before debiting anything, including the two-crop finale.
+    for(const {i,qty} of task.needs)requireRule(f.stock[i]>=qty,'仓库里的'+CROPS[i].name+'还不够');
+    for(const {i,qty} of task.needs)f.stock[i]-=qty;
+    f.coins+=task.price;earn(f,task.xp);
+    if(!party||shared)f.ticket=issue(++f.orders,f.level);
+    if(party||shared)f.picnic=stage+1;
+    const label=party||shared?['奶兔的萝卜篮','奶狗的番茄盘','奶蛙的玉米沙拉'][stage]:CROPS[o.i].name+'订单';
+    return note(f,'交付'+label+'，金币 +'+task.price);
+}
+function note(f:Farm,s:string){
+    f.log.unshift(s);f.log.length=Math.min(f.log.length,20);return s;
+}
+function requireRule(ok:unknown,msg:string):asserts ok {if(!ok)throw Error(msg);}
+function earn(f:Farm,n:number){
+    f.xp+=n;
+    while(f.xp>=nextXp(f.level)){f.xp-=nextXp(f.level);f.level++;f.coins+=10;f.bags++;}
+}
+export function act(self:Farm,a:Action,now:number,other?:Farm,actorCode='邻居'):string {
+    requireRule(other!==self,'不能访问自己的农场');requireRule(Number.isSafeInteger(now)&&now>=0,'农场时钟异常');
+    // Keep an older player's previously visible order even if this very action levels them up.
+    // Apply defaults only after success. A rejected action must not dirty the old save.
+    const before=order(self);
+    const msg=applyAction(self,a,now,other,actorCode);
+    self.ticket??=before;self.picnic??=0;
+    return msg;
+}
+function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCode:string){
+    const f=other??self,visitor=!!other,slot=a.slot??-1,i=a.crop??-1,c=CROPS[i],p=f.plots[slot];
+    const pay=(n:number)=>{requireRule(self.coins>=n,'金币不足，去仓库出售收成');self.coins-=n;};
+    if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
+    switch(a.type){
+        case 'reap':case 'irrigate':case 'sow':{
+            const collect=a.type==='reap',water=a.type==='irrigate';
+            const pick=f.plots.map((plant,k)=>plant===null?(!collect&&!water?k:-1):
+                (collect&&plant.end<=now||water&&plant.end>now&&!plant.wet)?k:-1).filter(k=>k>=0);
+            requireRule(pick.length,collect?'还没有成熟的作物':water?'没有需要浇水的地块':'没有空地');
+            if(!collect&&!water){
+                requireRule(Number.isInteger(i)&&c&&f.level>=c.level,'请选择可种植的种子');
+                requireRule(f.seeds[i]>=pick.length,'批量播种只用已有种子，请先补充');
+            }
+            for(const k of pick)act(self,{type:collect?'harvest':water?'water':'plant',slot:k,crop:i},now);
+            return (collect?'收获':water?'浇水':'播种')+'完成，共 '+pick.length+' 块田';
+        }
+        case 'daily':
+            requireRule(dayOf(now)>self.day,'今天的礼包已领过');self.day=dayOf(now);
+            self.seeds[0]+=3;self.bags++;self.coins+=8;return note(self,'领取萝卜种子 ×3、肥料 ×1、金币 +8');
+        case 'dog':
+            requireRule(f.dogUntil<=now,'奶狗正在看家');pay(30);f.dogUntil=now+3600000;
+            return note(f,'奶狗看家 1 小时，邻居仍可帮忙');
+        case 'bag':
+            pay(5);f.bags++;return '肥料 +1';
+        case 'expand':
+            requireRule(f.plots.length<9,'土地已全部开垦');
+            requireRule(f.level>=f.plots.length-4,'升到 '+(f.plots.length-4)+' 级再开地');
+            pay(areaCost(f.plots.length));f.plots.push(null);return note(f,'新开一块田！');
+        case 'order':case 'picnic':return deliver(f,a);
+        case 'sellExtra':{
+            const keep=reservedStock(f),amount=extraValue(f);
+            requireRule(amount>0,'已为订单和野餐留货，暂无多余收成');
+            for(let k=0;k<keep.length;k++)f.stock[k]=Math.min(keep[k],f.stock[k]);
+            f.coins+=amount;
+            return note(f,'出售多余收成，金币 +'+amount);
+        }
+        case 'sellAll':{
+            const amount=f.stock.reduce((sum,n,k)=>sum+n*CROPS[k].sell,0);
+            requireRule(amount>0,'仓库还没有收成');f.coins+=amount;f.stock.fill(0);
+            return note(f,'出售全部收成，金币 +'+amount);
+        }
+        case 'sell':case 'buy':case 'plant':
+            requireRule(Number.isInteger(i)&&c,'请选择种子');
+            if(a.type==='sell'){
+                requireRule(f.stock[i]>0,'仓库里没有'+c.name);
+                const total=f.stock[i]*c.sell;f.coins+=total;f.stock[i]=0;
+                return note(f,'出售'+c.name+'，金币 +'+total);
+            }
+            requireRule(f.level>=c.level,'农场 '+c.level+' 级解锁');
+            if(a.type==='buy'){pay(c.cost);f.seeds[i]++;return c.name+'种子 +1';}
+            requireRule(Number.isInteger(slot)&&slot>=0&&slot<f.plots.length&&!p,'请选择空地');
+            if(f.seeds[i]>0)f.seeds[i]--;
+            else pay(c.cost);
+            f.plots[slot]=cropAt(f,i,now,slot);
+            return '种下'+c.name+'，点地块可以照料';
+    }
+    requireRule(Number.isInteger(slot)&&p,'这块地没有作物');
+    const crop=CROPS[p.crop],ripe=now>=p.end;
+    if(a.type==='harvest'){
+        requireRule(ripe,'还没成熟');const n=yieldOf(p);
+        f.stock[p.crop]+=n;f.plots[slot]=null;f.picked++;earn(f,crop.xp);
+        return note(f,'收获'+crop.name+' ×'+n+'，经验 +'+crop.xp);
+    }
+    if(a.type==='steal'){
+        requireRule(visitor,'去邻居家摘菜吧');
+        requireRule(ripe,'还没成熟');requireRule(f.dogUntil<=now,'奶狗正在守护这片农场');
+        requireRule(!p.taken.includes(actorCode),'这茬已经摘过了');
+        requireRule(p.taken.length<2&&yieldOf(p)>2,'剩下的留给主人吧');
+        p.taken.push(actorCode);self.stock[p.crop]++;self.visits++;earn(self,1);
+        note(f,actorCode+' 摘走了'+crop.name+' ×1');
+        return note(self,'在邻居家摘到'+crop.name+' ×1');
+    }
+    requireRule(!ripe,'作物已经成熟');
+    let msg:string;
+    if(a.type==='water'){
+        requireRule(!p.wet,'这茬浇过水了');p.wet=true;
+        p.end=Math.max(now,p.end-crop.time*150);msg='浇水';
+    }else if(a.type==='feed'){
+        requireRule(!p.fed,'这茬施过肥了');requireRule(f.bags>0,'去商店补充肥料');
+        f.bags--;p.fed=true;p.end=Math.max(now,p.end-crop.time*500);msg='施肥';
+    }else{
+        requireRule((a.type==='weed'||a.type==='bug')&&a.type===p.trouble,'无需处理');
+        msg=p.trouble==='bug'?'除虫':'除草';p.trouble='';p.cared=true;
+    }
+    earn(self,1);
+    if(visitor){note(f,actorCode+' 帮忙'+msg+'了');return note(self,'帮邻居'+msg+'，经验 +1');}
+    return msg+'成功，经验 +1';
+}

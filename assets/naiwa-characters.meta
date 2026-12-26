@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "5640ac5f-9b33-4063-84b1-914421d0ba75",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleName": "naiwa-characters",
+    "bundleConfigID": "naiwa-characters-local",
+    "priority": 7
+  }
+}

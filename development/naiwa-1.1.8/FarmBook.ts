@@ -1,0 +1,181 @@
+import kit from '../../vendor/wechat-minigame-kit/src/store.js';
+import type {StoragePort,SaveStore} from '../../vendor/wechat-minigame-kit/src/store.js';
+import {act,type Action,makeFarm,cropAt,type Farm,CROPS,validOrders,order,validYard,dayOf,advanceYard,reservedStock} from './FarmCore';
+
+export const LOCALS=['奶兔','奶狗','奶蛙'];
+interface Visit {who:number;kind:'water'|'steal';crop:number;at:number}
+interface Tea {mask:number;rounds:number;day:number;events:Visit[]}
+interface Village {self:Farm; homes:Farm[]; season:number; visit:number; tea?:Tea;seenAt?:number}
+const natural=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+const all=(1<<LOCALS.length)-1;
+// Local-only progress. Older saves do not get stamps from activity text or total pick counts.
+export function teaOf(v:Village):Tea{return v.tea??{mask:0,rounds:0,day:-1,events:[]};}
+function validTea(v:Village){
+    const t=v.tea;
+    if(v.seenAt!==undefined&&(!natural(v.seenAt)||v.seenAt>v.visit||!t))return false;
+    if(t===undefined)return true;
+    return !!t&&natural(t.mask)&&t.mask<=all&&natural(t.rounds)&&
+        (t.rounds===0?t.day===-1:natural(t.day)&&t.rounds<=t.day+1&&t.day<=(v.self.yard?.day??-1))&&
+        Array.isArray(t.events)&&t.events.length<=6&&t.events.every((e,i)=>e&&natural(e.who)&&e.who<LOCALS.length&&
+            (e.kind==='water'||e.kind==='steal')&&natural(e.crop)&&e.crop<CROPS.length&&
+            natural(e.at)&&e.at<=v.visit&&(!i||t.events[i-1].at-e.at>=120000));
+}
+export function giftOf(f:Farm,now:number){
+    const keep=reservedStock(f,now);
+    let best=-1;
+    for(let i=0;i<keep.length;i++)if(f.stock[i]>keep[i]&&(best===-1||CROPS[i].sell<CROPS[best].sell))best=i;
+    return best;
+}
+function teaAction(v:Village,a:Action & {round?:number},now:number,target:number){
+    const f=v.self,t=v.tea??=teaOf(v),day=dayOf(now);
+    if(day<Math.max(f.day,f.yard?.day??-1,t.day))throw Error('请校准设备日期');
+    if(a.slot!==day)throw Error('已换日，请重新确认');
+    let msg:string;
+    if(a.type==='gift'){
+        if(target<0)throw Error('请先选择邻居');
+        if(a.round!==t.rounds)throw Error('茶会已更新，请重新确认');
+        if(t.mask&(1<<target))throw Error('已收下这位邻居的印章');
+        const i=giftOf(f,now);
+        if(i<0)throw Error('没有多余收成，可去邻居家帮忙');
+        if(a.crop!==i)throw Error('收成有变化，请重新确认');
+        f.stock[i]--;v.homes[target].stock[i]++;
+        t.mask|=1<<target;
+        msg='送给'+LOCALS[target]+CROPS[i].name+' ×1，获得印章';
+    }else{
+        if(target!==-1)throw Error('回家再办茶会吧');
+        if(t.day===day)throw Error('今天已经办过茶会了');
+        if(t.mask!==all)throw Error('集齐三枚印章再办茶会吧');
+        t.mask=0;t.day=day;t.rounds++;f.bags++;
+        msg='星灯茶会第 '+t.rounds+' 场，肥料 +1';
+    }
+    advanceYard(f,now);
+    f.log.unshift(msg);f.log.length=Math.min(20,f.log.length);
+    return msg;
+}
+export function validFarm(x:unknown):x is Farm{
+    const f=x as Farm;
+    return !!f&&[f.level,f.xp,f.coins,f.dogUntil,f.bags,f.orders,f.picked,f.visits].every(natural)&&f.level>0&&
+        Number.isSafeInteger(f.day)&&validOrders(f)&&validYard(f)&&
+        [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length===CROPS.length&&ar.every(natural))&&
+        Array.isArray(f.plots)&&f.plots.length>=6&&f.plots.length<=9&&f.plots.every(p=>p===null||(
+            p&&natural(p.crop)&&p.crop<CROPS.length&&natural(p.start)&&natural(p.end)&&p.end>=p.start&&
+            (p.visibleAt===undefined||natural(p.visibleAt)&&p.visibleAt>=p.end)&&
+            typeof p.wet==='boolean'&&typeof p.fed==='boolean'&&typeof p.cared==='boolean'&&
+            ['','weed','bug'].includes(p.trouble)&&Array.isArray(p.taken)&&p.taken.length<=2&&p.taken.every(t=>typeof t==='string')))&&
+        Array.isArray(f.log)&&f.log.length<=20&&f.log.every(t=>typeof t==='string');
+}
+// Two starter beds offer something to pick on arrival. The other four keep their actual
+// growth timers and their care history until a full window after the first ripe visit.
+const WINDOW=600000;
+function neighborPlant(f:Farm,index:number,j:number,t:number){
+    const i=(index+j)%CROPS.length;
+    const p=cropAt(f,i,j<2?Math.max(0,t-CROPS[i].time*1000):t,j);
+    if(j<2){p.end=t;p.trouble='';p.visibleAt=t;}
+    return p;
+}
+function neighbor(index:number,t:number):Farm {
+    const f=makeFarm(t);f.level=index+3;
+    f.plots=f.plots.map((_,j)=>neighborPlant(f,index,j,t));
+    return f;
+}
+function tendHomes(v:Village,now:number,viewing:number,commit:boolean){
+    for(let k=0;k<v.homes.length;k++){
+        const f=v.homes[k];
+        for(let j=0;j<f.plots.length;j++){
+            const p=f.plots[j];
+            if(!p||now<p.end)continue;
+            // In older saves starter beds were pre-ripe when the player arrived.
+            const seen=p.visibleAt??(j<2?p.end:undefined);
+            if(seen===undefined&&k===viewing){
+                if(!commit)return true;
+                p.visibleAt=now;
+            }else if(seen!==undefined&&now-seen>=WINDOW){
+                if(!commit)return true;
+                f.plots[j]=neighborPlant(f,k,j,now);
+            }
+        }
+    }
+    return false;
+}
+export class FarmBook {
+    private store:SaveStore<Village>;
+    data:Village;
+    constructor(storage:StoragePort,now:number){
+        const initial=()=>({self:makeFarm(now),homes:LOCALS.map((_,i)=>neighbor(i,now)),season:now,visit:now});
+        this.store=kit.createSaveStore<Village>({storage,namespace:'naiwa.garden.local',schemaVersion:1,initial,
+            validate:raw=>{
+                const v=raw as Village;
+                if(!v||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
+                    v.homes.length!==LOCALS.length||!v.homes.every(validFarm)||!validTea(v))throw Error('本地农场存档异常');
+                return v;
+            }});
+        this.data=this.store.load().snapshot?.data??initial();
+    }
+    get issue(){return this.store.getIssue()?.code;}
+    get unread(){
+        const last=this.data.tea?.events[0];
+        return last&&last.at>(this.data.seenAt??0)?last:undefined;
+    }
+    readVisits(){
+        const event=this.unread;
+        if(!event||this.issue)return;
+        this.update(v=>{v.seenAt=event.at;return '';});
+    }
+    retry(){
+        const result=this.issue==='conflict'?this.store.discardPendingAndReload():this.store.retry();
+        if(result.snapshot)this.data=result.snapshot.data;
+    }
+    private update(fn:(v:Village)=>string){
+        const snap=this.store.getSnapshot();
+        if(this.issue||!snap)return '请先恢复存档';
+        let msg='';
+        const r=this.store.transact(snap.revision,v=>{
+            // Additive migration: the store runs this inside the draft, never on read.
+            v.self.ticket??=order(v.self);v.self.picnic??=0;
+            msg=fn(v);return {status:'garden',state:v,changed:true};
+        });
+        if(r.snapshot&&r.snapshot.revision!==snap.revision)this.data=r.snapshot.data;
+        return r.issue?.message||msg;
+    }
+    play(a:Action & {round?:number},now:number,target=-1){
+        if(!Number.isInteger(target)||target< -1||target>=LOCALS.length)return '没有这位邻居';
+        if(!natural(now))return '农场时钟异常';
+        return this.update(v=>{
+            if(a.type==='gift'||a.type==='tea')return teaAction(v,a,now,target);
+            const msg=act(v.self,a,now,v.homes[target],'我');
+            if(target>=0)tendHomes(v,now,target,true);
+            if(target>=0&&['water','weed','bug'].includes(a.type)){
+                const t=v.tea??=teaOf(v),bit=1<<target;
+                if(dayOf(now)<v.self.yard!.day)throw Error('请校准设备日期');
+                if(!(t.mask&bit)){
+                    t.mask|=bit;
+                    return '获得'+LOCALS[target]+'印章，经验 +1';
+                }
+            }
+            return msg;
+        });
+    }
+    refresh(now:number,viewing=-1){
+        const y=this.data.self.yard;
+        if(this.issue||!natural(now)||now-this.data.visit<120000&&(!y||dayOf(now)<=y.day)&&!tendHomes(this.data,now,viewing,false))return;
+        this.update(v=>{
+            advanceYard(v.self,now);
+            if(now-v.visit>=120000){
+                v.visit=now;
+                const k=Math.floor(now/120000)%LOCALS.length, f=v.self;
+                const ripe=f.plots.findIndex(p=>p&&p.end<=now&&!p.taken.length&&f.dogUntil<=now);
+                const kind=ripe>=0?'steal':'water';
+                const slot=ripe>=0?ripe:f.plots.findIndex(p=>p&&p.end>now&&!p.wet);
+                if(slot>=0){
+                    act(v.homes[k],{type:kind,slot},now,f,LOCALS[k]);
+                    const t=v.tea??=teaOf(v);
+                    t.events.unshift({who:k,kind,crop:f.plots[slot]!.crop,at:now});
+                    t.events.length=Math.min(t.events.length,6);
+                }
+            }
+            tendHomes(v,now,viewing,true);
+            if(now-v.season>=WINDOW)v.season=now;
+            return '';
+        });
+    }
+}
