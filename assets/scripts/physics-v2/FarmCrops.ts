@@ -12,9 +12,46 @@ function ink(hex:string){
     return c;
 }
 
-// Local coordinates start at the root. The same 32-unit drawings fit a toolbar slot.
+// Replay the same local outlines for a touch on an overhanging fruit or
+// leaf. The probe runs only on press/release, without a canvas or GPU readback.
+// Even-odd ray crossings ignore transparent shadows and the soil underneath.
+class CropProbe {
+    fillColor=ink('#FFFFFF');
+    hit=false;
+    private inside=false;
+    private x=0;private y=0;
+    private startX=0;private startY=0;
+    constructor(private px:number,private py:number){}
+    moveTo(x:number,y:number){
+        this.inside=false;this.x=this.startX=x;this.y=this.startY=y;
+    }
+    lineTo(x:number,y:number){
+        if((this.y>this.py)!==(y>this.py)&&this.px<this.x+(this.py-this.y)*(x-this.x)/(y-this.y))
+            this.inside=!this.inside;
+        this.x=x;this.y=y;
+    }
+    quadraticCurveTo(a:number,b:number,x:number,y:number){
+        const x0=this.x,y0=this.y;
+        for(let j=1;j<=6;j++){
+            const t=j/6,v=1-t;
+            this.lineTo(v*v*x0+2*v*t*a+t*t*x,v*v*y0+2*v*t*b+t*t*y);
+        }
+    }
+    ellipse(x:number,y:number,rx:number,ry:number){
+        this.inside=((this.px-x)/rx)**2+((this.py-y)/ry)**2<=1;
+    }
+    close(){this.lineTo(this.startX,this.startY);}
+    fill(){if(this.inside&&this.fillColor.a===255)this.hit=true;this.inside=false;}
+}
+export function hitsCrop(x:number,y:number,p:Plant,now:number,expanded:boolean){
+    const probe=new CropProbe(x,y);
+    cropCluster(probe,0,0,p,now,expanded);
+    return probe.hit;
+}
+
+// Local coordinates start at the root. The same outlines draw the crop icons on seed packets.
 class Brush {
-    constructor(readonly g:Graphics,readonly x:number,readonly y:number,readonly s:number,readonly lean=0){}
+    constructor(readonly g:Graphics|CropProbe,readonly x:number,readonly y:number,readonly s:number,readonly lean=0){}
     private u(a:number,b:number){return this.x+(a+this.lean*b)*this.s;}
     private v(b:number){return this.y+b*this.s;}
     at(a:number,b:number){this.g.moveTo(this.u(a,b),this.v(b));}
@@ -196,15 +233,16 @@ function runner(b:Brush,side:number){
 }
 
 // Back to front, with a little perspective and a different bend on each stem.
-const rows=[[-18,5,.92,-.09],[16,7,.97,.09],[0,-11,1.12,-.05]] as const;
-export function cropCluster(g:Graphics,x:number,y:number,p:Plant,now:number):void {
+const rows=[[0,13,.79,.05],[-24,1,.97,-.075],[24,-1,1,.06],[1,-12,1.1,-.04]] as const;
+const compactRows=[[-14,3,.83,-.09],[14,4,.86,.09],[0,-10,.99,-.05]] as const;
+export function cropCluster(g:Graphics|CropProbe,x:number,y:number,p:Plant,now:number,expanded:boolean):void {
     const ripe=now>=p.end;
     const progress=Math.max(0,(now-p.start)/Math.max(1,p.end-p.start));
     const young=progress<.27;
     const growth=ripe?1:young?.72+progress:.79+progress*.21;
-    for(const [dx,dy,scale,lean] of rows){
-        if(!ripe&&dx!==0)continue;
-        const b=new Brush(g,x+dx,y+(ripe?dy:-13),scale*growth*(ripe?1:1.42),lean);
+    for(const [dx,dy,scale,lean] of expanded?compactRows:rows){
+        if(g instanceof CropProbe&&g.hit)return;
+        const b=new Brush(g,x+dx,y+dy,scale*growth,lean);
         const radius=ripe?14:young?9:12;
         b.oval('#502316',1.5,-.5,radius,4,86);
         b.oval('#4B1B11',.5,0,radius*.64,2.2,120);

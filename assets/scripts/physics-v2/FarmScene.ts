@@ -2,8 +2,9 @@ import {Graphics,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid} from 'cc
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {areaLevel,type Farm} from './FarmCore';
-import {FIELDS,FarmLens,PAINT_ORDER} from './FarmLens';
+import {FarmLens,PAINT_ORDER,signsVisible,hostVisible} from './FarmLens';
 import {dot,oval,plot} from './FarmArt';
+import {hitsCrop} from './FarmCrops';
 import {FarmCareFx} from './FarmCareFx';
 import {orchardTexture} from './FarmAssets';
 import {FarmBreeze} from './FarmBreeze';
@@ -12,7 +13,16 @@ import {FarmCompanion} from './FarmCompanion';
 export class FarmScene {
     readonly lens=new FarmLens();
     readonly world:Node;
-    private readonly farmer:Node;
+    private readonly guide:Node;
+    private readonly painted:{plant:Farm['plots'][number],at:number}[]=[];
+    private readonly foreground=(i:number,x:number,y:number)=>{
+        const tile=this.painted[i];
+        return !!tile?.plant&&hitsCrop(x,y,tile.plant,tile.at,this.lens.grid.large);
+    };
+    at(p:{x:number;y:number}){
+        const hit=this.lens.at(p,this.foreground);
+        return this.visiting&&hit===this.lens.count?null:hit;
+    }
     private readonly people:Node[]=[];
     private readonly plots:Graphics[]=[];
     private readonly fieldLayer:Node;
@@ -38,11 +48,12 @@ export class FarmScene {
         this.scenery=uiNode(world,'Landscape');
         this.breeze=new FarmBreeze(world);
         this.load();
-        const shadow=uiNode(world,'Footprints').addComponent(Graphics);
+        const guide=this.guide=uiNode(world,'VillageGuide');
+        const shadow=uiNode(guide,'Footprints').addComponent(Graphics);
         oval(shadow,2,106,21,5,'#4E571E',104);
-        this.farmer=uiNode(world,'Gardener');
-        for(const rank of [6,5,8] as const)this.people.push(theme.mountPortrait(this.farmer,rank,34,false,false).node);
-        this.companion=new FarmCompanion(this.farmer,shadow.node);
+        const farmer=uiNode(guide,'Gardener');
+        for(const rank of [6,5,8] as const)this.people.push(theme.mountPortrait(farmer,rank,34,false,false).node);
+        this.companion=new FarmCompanion(farmer,shadow.node);
         for(const [x,text] of [[-106,'仓库'],[118,'种子店']] as const){
             const sign=uiNode(world,'VillageSign');this.signs.push(sign);sign.setPosition(x,115);
             const g=sign.addComponent(Graphics),w=text.length===2?66:79;
@@ -53,8 +64,7 @@ export class FarmScene {
         }
         this.fieldLayer=uiNode(world,'KitchenGarden');
         for(const i of PAINT_ORDER){
-            const [x,y]=FIELDS[i];
-            const n=uiNode(this.fieldLayer,'Furrow'+i);n.setPosition(x,y);this.plots[i]=n.addComponent(Graphics);
+            const n=uiNode(this.fieldLayer,'Furrow'+i);this.plots[i]=n.addComponent(Graphics);
         }
         for(let k=0;k<2;k++){
             const n=uiNode(world,'Butterfly'),g=n.addComponent(Graphics);
@@ -120,23 +130,25 @@ export class FarmScene {
     dispose(){this.stopped=true;this.clearFeedback();for(const f of this.frames)if(isValid(f))f.destroy();}
     position(){
         const l=this.lens;this.world.setPosition(l.x,l.y);this.world.setScale(l.zoom,l.zoom,1);
-        for(const sign of this.signs)sign.active=!this.visiting&&l.y+115*l.zoom<=260;
+        this.guide.active=hostVisible(l.y,l.zoom);
+        for(const sign of this.signs)sign.active=!this.visiting&&signsVisible(l.y,l.zoom);
     }
     peek(fraction:number){
         const l=this.lens;
         const q=fraction*fraction*(3-2*fraction),z=l.zoom+(1.28-l.zoom)*q;
         this.world.setPosition(l.x+(68-l.x)*q,l.y+(220-l.y)*q);
         this.world.setScale(z,z,1);
-        for(const sign of this.signs)sign.active=!this.visiting&&this.world.position.y+115*z<=260;
+        this.guide.active=hostVisible(this.world.position.y,z);
+        for(const sign of this.signs)sign.active=!this.visiting&&signsVisible(this.world.position.y,z);
     }
     press(i:number){
-        const k=i>=0?i:this.selection,point=FIELDS[k];
+        const k=i>=0?i:this.selection,point=this.lens.grid.cells[k];
         this.focus.active=!!point;
-        if(point)this.focus.setPosition(point[0],point[1]);
+        if(point)this.focus.setPosition(point.x,point.y);
     }
     private selection=-1;
     animateFields(ids:number[],type:string,previous:Farm['plots']){
-        this.effects.play(ids,type,previous,this.lens.inset);
+        this.effects.play(ids,type,previous,this.lens.grid);
     }
     clearFeedback(){this.effects.clear();this.companion.clear();}
     reset(){
@@ -145,26 +157,32 @@ export class FarmScene {
     refresh(f:Farm,now:number,selected:number,who:number,visitor:string,open:boolean,targets:readonly number[]=[],shop=false){
         this.shade.active=!open&&!shop;
         this.fieldLayer.active=!shop;
-        this.lens.count=f.plots.length;
-        this.fieldLayer.setPosition(this.lens.inset,0);
+        const old=this.lens.grid;
+        this.lens.setCount(f.plots.length);
+        const grid=this.lens.grid;
+        if(old!==grid){this.clearFeedback();this.position();}
         this.selection=open?selected:-1;
-        const active=FIELDS[selected];
-        this.focus.active=!!active&&open;
-        if(this.focus.active)this.focus.setPosition(active[0],active[1]);
+        this.focus.setScale(grid.half/46,1,1);
+        this.press(-1);
         this.visiting=!!visitor;
-        this.signs.forEach(n=>n.active=!visitor&&!shop&&this.lens.y+115*this.lens.zoom<=260);
+        this.signs.forEach(n=>n.active=!visitor&&!shop&&signsVisible(this.lens.y,this.lens.zoom));
         this.people.forEach((n,i)=>n.active=i===who);
         if(!open){this.clearFeedback();return;}
-        for(let i=0;i<FIELDS.length;i++){
+        for(const i of PAINT_ORDER){
             const p=f.plots[i],taken=!!(visitor&&p&&(p.taken.includes(visitor)||p.taken.length>=2||now<f.dogUntil));
             const growth=p?(now>=p.end?10:Math.floor((now-p.start)/Math.max(1,p.end-p.start)*9)):0;
             const focused=selected===i||targets.includes(i);
             const next=i===f.plots.length&&!visitor;
-            this.plots[i].node.active=this.lens.inset===0||i<9;
+            const node=this.plots[i].node;
+            node.active=grid.large||i<9||next;
+            if(!node.active)continue;
+            const pos=grid.cells[i];
+            node.setPosition(pos.x,pos.y);
             const available=next&&f.level>=areaLevel(i);
-            const key=[next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
+            const key=[grid.large,next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
             if(this.keys[i]===key)continue;
-            const g=this.plots[i];g.clear();plot(g,i,p,now,focused,taken,next,available);this.keys[i]=key;
+            this.painted[i]={plant:p??null,at:now};
+            const g=this.plots[i];g.clear();plot(g,i,p,now,focused,taken,next,available,grid);this.keys[i]=key;
         }
         this.tick(0);
     }

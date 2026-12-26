@@ -3,7 +3,7 @@ import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import {dot} from './FarmArt';
 import type {Farm} from './FarmCore';
 import {cropIcon} from './FarmCrops';
-import {FIELDS,type FarmLens} from './FarmLens';
+import type {FarmLens} from './FarmLens';
 
 interface Flight {
     face:Graphics;
@@ -59,7 +59,7 @@ export class FarmHarvest {
         let added=false;
         for(let j=0;j<ids.length;j++){
             const id=ids[j],crop=previous[id]?.crop;
-            if(crop===undefined||!FIELDS[id])continue;
+            if(crop===undefined||!lens.grid.cells[id])continue;
             const f=this.flights[id]??={face:uiNode(this.parent,'ToWarehouse').addComponent(Graphics),
                 age:0,crop:-1,x:0,y:0,side:1};
             if(f.crop!==crop){

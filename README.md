@@ -24,7 +24,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 
 ## 奶家农场开发版
 
-在地图进入「奶家农场」。点空地从种袋选种，库存不足时单独确认花费。种子店只购买，批量补种先补差额，再由玩家点全田播种。仓库优先出售订单、野餐和今日餐单预留之外的存量。
+在地图进入「奶家农场」。斜向九宫格与扩展田地均直接点地操作。空地选种后可以续种或换种，点草地或移镜收起选择。有水滴就点苗浇水，有虫草时点图标选择照料。点已浇水的幼苗，或长按任意生长中的幼苗查看施肥效果，确认后才用一袋。点熟果直接收获。连续播种、浇水、收获时按剩余目标提供全田快捷操作。
+
+种子店只购买，单块缺种需确认买入并播种，批量补种先补差额，再由玩家点全田播种。仓库优先出售订单、野餐和今日餐单预留之外的存量。
 
 旧档沿用原来的存储键和前九格编号，六格起步，最高扩至十六格。**开到第十格后旧版客户端无法读取该存档**。回退测试使用独立数据或升级前的备份。保留 development 和 version-1.1.8.json 对应的原始快照。
 
@@ -33,8 +35,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 ~~~powershell
 node tools/test-source.cjs
 node --test tools/test-farm-current.cjs
+node tools/farm-foley.cjs
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target web-mobile -OutputName farm-web
 node tools/test-farm-touch.cjs build/farm-web
 ~~~
+
+音效检查需要 FFmpeg。默认解码九个农场操作音效并按运行增益检查电平。只有显式运行 `node tools/farm-foley.cjs --write` 才重建这些音效。
 
 触摸测试需要 V2_PLAYWRIGHT 指向本机 Playwright 模块，V2_CHROME 指向 Chrome 可执行文件。脚本在临时浏览器上下文中实际触摸 Web 构建，另用模拟胶囊和安全区尺寸核对可操作范围。微信开发者工具和真机结果单独记录。微信构建沿用上方命令，村庄背景与野餐场景均从 naiwa-orchard 分包加载并在打包期间检查。

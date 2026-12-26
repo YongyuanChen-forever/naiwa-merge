@@ -387,17 +387,38 @@ test('concurrent purchase conflicts require explicit reload, no overwrite or dup
     assert.equal(new FarmBook(p, T).data.self.xp, 1);
 });
 
-const { FarmLens, FIELDS, BED, PAINT_ORDER } = current('FarmLens');
+const { FarmLens, BED, PAINT_ORDER, signsVisible, hostVisible } = current('FarmLens');
 
-test('all sixteen beds paint once, with the original 3 × 3 neighbors on both axes', () => {
-    assert.equal(FIELDS.length, MAX_FIELDS);
-    assert.deepEqual(PAINT_ORDER.slice().sort((a, b) => a - b), Array.from(FIELDS.keys()));
-    const rows = [...new Set(FIELDS.map(([, y]) => y))].sort((a, b) => b - a).map(y =>
-        Array.from(FIELDS.keys()).filter(i => FIELDS[i][1] === y).sort((i, j) => FIELDS[i][0] - FIELDS[j][0]));
-    assert.deepEqual(rows.map(row => row.length), [4, 4, 4, 4]);
-    // Before the expansion the two diagonal step directions were (-62,-38) and (+62,-38).
-    assert.deepEqual(rows.slice(0, 3).map(row => row.slice(0, 3)), [[0, 2, 5], [1, 4, 7], [3, 6, 8]]);
-    assert.deepEqual(PAINT_ORDER, rows.flat());
+test('nine beds restore the diagonal 62 × 38 projection and the old plot IDs', () => {
+    const lens = new FarmLens();
+    lens.setCount(9);
+    const ids = [[0, 2, 5], [1, 4, 7], [3, 6, 8]];
+    ids.forEach((row, i) => row.forEach((id, j) => {
+        assert.deepEqual(lens.center(id), { x: (j - i) * 62, y: 48 - (i + j) * 38 });
+    }));
+    assert.equal(lens.at(lens.center(9)), 9);
+    lens.toggle();
+    drag(lens, -20, 104);
+    const deed = lens.center(9);
+    lens.setCount(10);
+    assert.equal(lens.zoom, 1.2);
+    assert.ok(Math.hypot(lens.center(9).x-deed.x, lens.center(9).y-deed.y) < 1e-8);
+    assert.equal(lens.at(deed), 9);
+    assert.equal(lens.at(lens.center(10)), 10);
+    assert.equal(lens.at(lens.center(11)), null);
+});
+
+test('expanded land paints once per bed, back to front, with the original 3 × 3 neighbors', () => {
+    const lens = new FarmLens();
+    lens.setCount(MAX_FIELDS);
+    assert.equal(lens.grid.cells.length, MAX_FIELDS);
+    assert.deepEqual(PAINT_ORDER.slice().sort((a, b) => a - b), Array.from(lens.grid.cells.keys()));
+    const rows = [...new Set(PAINT_ORDER.map(i => lens.center(i).y))].map(y =>
+        PAINT_ORDER.filter(i => lens.center(i).y === y));
+    assert.deepEqual(rows, [[0], [1,2], [3,4,5], [15,6,7,9], [14,8,10], [13,11], [12]]);
+    const tip = { x: -27, y: 44 };
+    assert.equal(lens.at(tip), 0);
+    assert.equal(lens.at(tip, i => i === 1), 1);
 });
 
 function drag(lens, x, y) {
@@ -406,54 +427,43 @@ function drag(lens, x, y) {
     lens.clear();
 }
 function checkBeds(lens) {
-    const point = (i, dx = 0, dy = 0) => ({
-        x: lens.x + (FIELDS[i][0] + lens.inset + dx) * lens.zoom,
-        y: lens.y + (FIELDS[i][1] + dy) * lens.zoom,
-    });
-    const inside = [[0, 0], [0, BED.back - 1], [0, 1 - BED.front]];
-    const outside = [[0, BED.back + 1], [0, -BED.front - 1]];
-    for (const sign of [-1, 1]) {
-        inside.push([sign * (BED.half - 1), 0]);
-        outside.push([sign * (BED.half + 1), 0]);
-        for (const dy of [BED.back - 2, 2 - BED.front]) {
-            inside.push([sign * (BED.half - 12), dy]);
-            outside.push([sign * BED.half, dy]);
+    const { cells, half, rise, large } = lens.grid;
+    const count = large ? MAX_FIELDS : 10;
+    for (let i = 0; i < count; i++) {
+        const a = lens.center(i);
+        const actual = i <= lens.count ? i : null;
+        const at = (x, y) => lens.at({ x: a.x + x * lens.zoom, y: a.y + y * lens.zoom });
+        assert.equal(at(0, 0), actual, 'slot ' + i);
+        for (const d of [-1, 1]) {
+            assert.equal(at(d * (half - 1), 0), actual);
+            assert.equal(at(0, d * (rise - 1)), actual);
+            assert.equal(at(d * (half + 1), 0), null);
+            assert.equal(at(0, d * (rise + 1)), null);
+            assert.equal(at(d * half * .7, rise * .35), null);
         }
-    }
-    for (const i of FIELDS.keys()) {
-        const caption = 'slot ' + i + ' at ' + lens.zoom + '×, pan ' + lens.x + ',' + lens.y;
-        assert.deepEqual(lens.center(i), point(i), caption);
-        // Open beds and the single next deed are interactive. Later grass is silent.
-        for (const [x, y] of inside) assert.equal(lens.at(point(i, x, y)), i <= lens.count ? i : null, caption);
-        for (const [x, y] of outside) assert.equal(lens.at(point(i, x, y)), null, caption);
-    }
-    for (const [k, i] of PAINT_ORDER.entries()) {
-        const a = point(i);
-        const gaps = [];
-        if (k % 4 < 3) gaps.push(k + 1);
-        if (k < 12) gaps.push(k + 4);
-        if (k < 12 && k % 4 < 3) gaps.push(k + 5);
-        for (const j of gaps) {
-            const b = point(PAINT_ORDER[j]);
-            assert.equal(lens.at({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), null, 'gap ' + i + '/' + PAINT_ORDER[j]);
+        for (let j = 0; j < i; j++) {
+            const dx = cells[j].x - cells[i].x, dy = cells[j].y - cells[i].y;
+            if (Math.abs(dx) === half+4 && Math.abs(dy) === rise+3)
+                assert.equal(at(dx/2, dy/2), null, 'gap ' + i + '/' + j);
         }
     }
 }
 
-for (const count of [6, 9, 16]) {
-    test(count + ' beds keep centers, corners and gaps aligned at 1×, 1.2×, after dragging and recentering', () => {
+for (let count = INITIAL_FIELDS; count <= MAX_FIELDS; count++) {
+    test(count + ' beds keep corners and gaps aligned after zoom, pan and recentering', () => {
         const lens = new FarmLens();
-        lens.count = count;
-        assert.equal(lens.inset, count === 6 ? 45 : 0);
+        lens.setCount(count);
         for (const zoom of [1, 1.2]) {
             if (zoom !== lens.zoom) lens.toggle();
             assert.equal(lens.zoom, zoom);
             checkBeds(lens);
+            const anchor = lens.y;
             drag(lens, -35, 67);
-            assert.deepEqual([lens.x, lens.y], [-35, 67]);
+            assert.deepEqual([lens.x, lens.y], [-35, anchor+67]);
             checkBeds(lens);
-            drag(lens, 66, -89);
-            assert.deepEqual([lens.x, lens.y], [31, -22]);
+            drag(lens, 66, -800);
+            const { cells, large, rise } = lens.grid;
+            assert.ok(lens.y + (cells[large ? 12 : 8].y - rise - 6) * zoom >= -189.01);
             checkBeds(lens);
             lens.reset();
             assert.deepEqual([lens.count, lens.x, lens.y, lens.zoom], [count, 0, 0, 1]);
@@ -462,18 +472,23 @@ for (const count of [6, 9, 16]) {
     });
 }
 
-test('pan can bring a full 44-unit target on each front or side bed inside the central play area', () => {
-    const lens = new FarmLens();
-    lens.count = MAX_FIELDS;
-    for (const zoom of [1, 1.2]) for (const i of FIELDS.keys()) {
-        lens.reset();
+test('each diamond accepts a 44-unit circle even at the front or sides', () => {
+    for (const count of [6, 9, 16]) for (const zoom of [1, 1.2]) for (let i = 0; i < count; i++) {
+        const lens = new FarmLens();
+        lens.setCount(count);
         if (zoom > 1) lens.toggle();
-        drag(lens, -48 * Math.sign(FIELDS[i][0]), 68);
+        drag(lens, -48 * Math.sign(lens.center(i).x), 56 - lens.y);
         const { x, y } = lens.center(i);
         assert.ok(Math.abs(x) + 22 <= 160 && Math.abs(y) + 22 <= 150);
-        for (const dx of [-22, 0, 22]) for (const dy of [-22, 0, 22])
-            assert.equal(lens.at({ x: x + dx, y: y + dy }), i);
+        for (let angle = 0; angle < Math.PI * 2; angle += .04)
+            assert.equal(lens.at({ x: x + 22*Math.cos(angle), y: y + 22*Math.sin(angle) }), i);
     }
+});
+
+test('village signs stay out of the HUD', () => {
+    assert.equal(signsVisible(111, 1.2), false);
+    assert.equal(hostVisible(111, 1.2), false);
+    assert.equal(hostVisible(0, 1.2), true);
 });
 
 test('seven units are tap slop, returning after a longer drag stays disqualified, reset cancels the anchor', () => {
@@ -481,23 +496,23 @@ test('seven units are tap slop, returning after a longer drag stays disqualified
     lens.count = MAX_FIELDS;
     for (const zoom of [1, 1.2]) {
         if (zoom > 1) lens.toggle();
-        const start = lens.center(8);
+        const start = lens.center(8), base = lens.y;
         lens.start(start);
         lens.move({ x: start.x + 7, y: start.y });
-        assert.deepEqual([lens.moved, lens.x, lens.y], [false, 0, 0]);
+        assert.deepEqual([lens.moved, lens.x, lens.y], [false, 0, base]);
         lens.move({ x: start.x + 5, y: start.y + 5 });
-        assert.deepEqual([lens.moved, lens.x, lens.y], [true, 5, 5]);
+        assert.deepEqual([lens.moved, lens.x, lens.y], [true, 5, base+5]);
         lens.move(start);
-        assert.deepEqual([lens.moved, lens.x, lens.y], [true, 0, 0]);
+        assert.deepEqual([lens.moved, lens.x, lens.y], [true, 0, base]);
         lens.move({ x: 10000, y: -10000 });
-        assert.ok(lens.x > 0 && lens.x < 160 && lens.y < 0 && lens.y > -100);
+        assert.ok(lens.x > 0 && lens.x < 160 && lens.y < 40 && lens.y > -100);
         lens.reset();
         lens.move({ x: -100, y: 200 });
         assert.deepEqual([lens.moved, lens.x, lens.y, lens.zoom], [false, 0, 0, 1]);
     }
 });
 
-test('buildings and picnic table follow the world camera independently of the six-bed inset', () => {
+test('buildings and picnic table follow the world camera independently of plot count', () => {
     const lens = new FarmLens();
     lens.count = INITIAL_FIELDS;
     for (const zoom of [1, 1.2]) {

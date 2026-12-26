@@ -303,7 +303,13 @@ export class FarmMarket {
         if(sheet.mode==='pick'){
             ui.box(0,y,352,h-18,'#82451F',17);
             ui.box(0,y+h/2-37,351,53,cream,14);
-            ui.word(sheet.slot<0?'选一袋种子':'选种 · 播到第 '+(sheet.slot+1)+' 块田',-17,y+h/2-37,263,21,wood);
+            const multi=sheet.slot>=0&&ui.me.plots.filter(p=>!p).length>1;
+            ui.word(sheet.slot<0?'选择种子 · 点地播种':'播到第 '+(sheet.slot+1)+' 块田',multi?-90:-17,y+h/2-37,multi?148:263,sheet.slot<0?17:20,wood);
+            if(multi){
+                ui.box(55,y+h/2-37,106,39,green,14);
+                ui.word('全田选种',55,y+h/2-37,101,17,cream);
+                ui.area('pick-all',55,y+h/2-37,110,56,()=>this.pick(-1));
+            }
             const b=new Cutout(ui.g,144,y+h/2-37);
             dot(ui.g,b.x,b.y,17,'#FFDF9F');
             b.path(wood,3,-6,-6,6,6);b.path(wood,3,-6,6,6,-6);

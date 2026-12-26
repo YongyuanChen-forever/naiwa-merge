@@ -3,7 +3,7 @@ import {paint,uiNode} from '../render/UIPrimitives';
 import {dot,oval} from './FarmArt';
 import type {Farm} from './FarmCore';
 import {cropIcon} from './FarmCrops';
-import {FIELDS} from './FarmLens';
+import type {FieldGrid} from './FarmLens';
 import {toolArt} from './FarmTools';
 
 const clamp=(t:number)=>Math.max(0,Math.min(1,t));
@@ -58,9 +58,8 @@ class Care {
     private key='';
     private withTool=false;
     private outbound=false;
-    constructor(parent:Node,i:number){
+    constructor(parent:Node){
         const n=this.root=uiNode(parent,'CropFeedback');
-        n.setPosition(FIELDS[i][0],FIELDS[i][1]);
         const part=(name:string)=>uiNode(n,name).addComponent(Graphics);
         this.impact=part('Landing');
         this.parts=[part('Trail'),part('Trail'),part('Trail')];
@@ -135,17 +134,18 @@ class Care {
 export class FarmCareFx {
     private readonly pool:Care[]=[];
     constructor(private readonly world:Node){}
-    play(ids:number[],type:string,previous:Farm['plots'],inset:number){
+    play(ids:number[],type:string,previous:Farm['plots'],grid:FieldGrid){
         const k=type==='irrigate'?'water':type==='sow'?'plant':type==='steal'||type==='reap'?'harvest':type;
         if(!['plant','harvest','water','feed','bug','weed'].includes(k))return;
         for(let j=0;j<ids.length;j++){
             const i=ids[j];
-            if(!FIELDS[i])continue;
+            const pos=grid.cells[i];
+            if(!pos)continue;
             const crop=k==='harvest'?previous[i]?.crop:-1;
             if(crop===undefined)continue;
-            const x=this.world.position.x+(FIELDS[i][0]+inset)*this.world.scale.x;
-            const effect=this.pool[i]??=new Care(this.world,i);
-            effect.root.setPosition(FIELDS[i][0]+inset,FIELDS[i][1]);
+            const x=this.world.position.x+pos.x*this.world.scale.x;
+            const effect=this.pool[i]??=new Care(this.world);
+            effect.root.setPosition(pos.x,pos.y);
             effect.play(k,crop,j,x>75,type==='reap'||type==='harvest');
         }
     }

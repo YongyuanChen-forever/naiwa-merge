@@ -11,15 +11,15 @@ const FARM_CUES = ['farm_seed','farm_water','farm_harvest','farm_feed','farm_wee
 
 const CUES = {
     drop: { volume: .37, priority: 1 },
-    farm_seed: { volume: .42, priority: 1 },
-    farm_water: { volume: .35, priority: 1 },
-    farm_harvest: { volume: .43, priority: 1 },
-    farm_feed: {volume:.37,priority:1},
-    farm_weed: {volume:.34,priority:1},
-    farm_bug: {volume:.32,priority:1},
-    farm_nav: {volume:.18,priority:0},
-    farm_trade: {volume:.31,priority:1},
-    farm_stamp: {volume:.34,priority:2},
+    farm_seed: { volume: .22, priority: 1 },
+    farm_water: { volume: .22, priority: 1 },
+    farm_harvest: { volume: .22, priority: 1 },
+    farm_feed: { volume: .22, priority: 1 },
+    farm_weed: { volume: .22, priority: 1 },
+    farm_bug: { volume: .22, priority: 1 },
+    farm_nav: { volume: .145, priority: 0 },
+    farm_trade: { volume: .22, priority: 1 },
+    farm_stamp: { volume: .22, priority: 2 },
     collision: { volume: .31, priority: 0 },
     merge_lv01: { volume: .48, priority: 2 },
     merge_lv02: { volume: .48, priority: 2 },
@@ -53,6 +53,8 @@ export class V2Audio {
     private readonly music: AudioSource;
     private readonly clips: Partial<Record<Cue, AudioClip>> = {};
     private readonly farmLoading = new Set<Cue>();
+    private readonly farmVoices: { source: AudioSource; hold: number }[] = [];
+    private farmCooldown = 0;
     private impactCooldown = 0;
     private billiardCooldown = 0;
     private comboCooldown = 0;
@@ -175,6 +177,8 @@ export class V2Audio {
     }
 
     tick(dt: number, sourceDelta = dt): void {
+        if (this.farmCooldown > 0) this.farmCooldown = Math.max(0, this.farmCooldown - dt);
+        for (const voice of this.farmVoices) if (voice.hold > 0) voice.hold -= dt;
         this.impactCooldown = Math.max(0, this.impactCooldown - dt);
         this.billiardCooldown = Math.max(0, this.billiardCooldown - dt);
         this.comboCooldown = Math.max(0, this.comboCooldown - dt);
@@ -206,7 +210,7 @@ export class V2Audio {
         if (this.disposed || this.suspended || !this.unlocked || !this.allowEffects) return;
         let cue: Cue;
         switch (action) {
-            case 'plant': case 'sow': cue = 'farm_seed'; break;
+            case 'buyPlant': case 'plant': case 'sow': cue = 'farm_seed'; break;
             case 'water': case 'irrigate': cue = 'farm_water'; break;
             case 'harvest': case 'steal': case 'reap': cue = 'farm_harvest'; break;
             case 'feed':cue='farm_feed';break;
@@ -216,9 +220,28 @@ export class V2Audio {
             case 'tea':case 'gift':case 'picnic':case 'order':case 'daily':case 'serveMeal':case 'expand':cue='farm_stamp';break;
             default:cue='farm_nav';
         }
-        // A batch is one action. Only this channel's latest short cue may sound.
-        if(cue==='farm_nav'&&this.currentCue&&this.currentCue!=='farm_nav'&&this.source.playing)return;
-        this.play(cue);
+        // Let a decaying tail finish instead of cutting it at the next tap.
+        // Navigation never competes with actions and a batch makes one sound.
+        const clip = this.clips[cue];
+        if (!clip || this.farmCooldown > 0) return;
+        let free: typeof this.farmVoices[number] | undefined;
+        let busy = false;
+        for (const voice of this.farmVoices) {
+            if (voice.hold > 0 || voice.source.playing) busy = true;
+            else if (!free || voice.source.clip === clip) free = voice;
+        }
+        if (busy && cue === 'farm_nav') return;
+        if (!free) {
+            if (this.farmVoices.length >= 2) return;
+            free = { source: this.createHotSource(this.source.node, 'FarmCue' + this.farmVoices.length), hold: 0 };
+            this.farmVoices.push(free);
+        }
+        const source = free.source;
+        if (source.clip !== clip) source.clip = clip;
+        source.volume = CUES[cue].volume * (busy ? .8 : 1);
+        free.hold = Math.max(.11, clip.getDuration());
+        if (cue !== 'farm_nav') this.farmCooldown = .135;
+        source.play();
     }
 
     billiards(kind: 'cue' | 'ball' | 'rail' | 'pocket', strength = 1): void {
@@ -282,6 +305,12 @@ export class V2Audio {
 
     reset(): void {
         this.recordDelay = null;
+        this.farmCooldown = 0;
+        for (const voice of this.farmVoices) {
+            voice.hold = 0;
+            voice.source.stop();
+            voice.source.clip = null;
+        }
         this.impactCooldown = 0;
         this.billiardCooldown = 0;
         this.comboCooldown = 0;
@@ -345,7 +374,7 @@ export class V2Audio {
         this.currentCue = cue;
         this.audition = false;
         this.priority = requestedPriority;
-        this.remaining = cue.startsWith('farm_') ? .08 : Math.max(.08, clip.getDuration());
+        this.remaining = Math.max(.08, clip.getDuration());
         return true;
     }
 }

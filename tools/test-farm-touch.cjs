@@ -1,5 +1,5 @@
 'use strict';
-// Node 24: V2_PLAYWRIGHT=<module> V2_CHROME=<executable> node tools/test-farm-touch.cjs build/farm-after-2
+// Node 24: V2_PLAYWRIGHT=<module> V2_CHROME=<executable> node tools/test-farm-touch.cjs build/farm-iso-web-2
 // Use only the exported game. Fixtures go into disposable browser contexts, never player storage.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -156,11 +156,9 @@ async function refillCare({ page, read, go, hit, field, camera, button, hold, re
     const wet = await read();
     assert.ok(wet.plots[0].wet && wet.plots[1].wet);
     await page.evaluate(() => advance(350)); // End the same-location double-tap guard before deliberately reusing plot 0.
-    await hit('tool-feed');
     await go(0);
     await hit('feed-cancel');
     assert.deepEqual(await read(), wet);
-    await hit('tool-feed');
     await hold(await field(0));
     assert.equal(await page.evaluate(() => farm().site), 0);
     await page.evaluate(() => advance(31000));
@@ -171,9 +169,10 @@ async function refillCare({ page, read, go, hit, field, camera, button, hold, re
     assert.deepEqual([ripe.plots[0], ripe.stock[0], ripe.bags], [null, 5, 2]);
 }
 
-async function bulkShopStock({ page, read, hit, button, hold, release, drag }) {
+async function bulkShopStock({ page, go, read, hit, button, hold, release, drag }) {
     const before = await read();
-    await hit('tool-plant');
+    await go(0);
+    await hit('pick-all');
     await hit('seed-pick-0');
     await hit('batch-sow');
     assert.deepEqual(await read(), before);
@@ -212,18 +211,19 @@ async function bulkShopStock({ page, read, hit, button, hold, release, drag }) {
 }
 
 async function lastBag({ page, go, hit, read, button }) {
-    await hit('tool-feed');
     await go(0);
+    await hit('plot-detail-0');
     await hit('feed-0');
     const fed = await read();
     assert.equal(fed.bags, 0);
     assert.ok(fed.plots[0].fed);
-    assert.equal(await page.evaluate(() => farm().hand), null, 'An empty bag should leave the player free to tend other plots');
-    await hit('tool-feed');
+    await go(1);
+    await hit('plot-detail-1');
+    await hit('refill-bag');
     await button('market-confirm-bag');
     await hit('market-cancel');
-    assert.deepEqual(await read(), fed);
-    await go(1);
+    assert.equal((await read()).coins, fed.coins);
+    assert.equal((await read()).bags, 0);
     assert.ok((await read()).plots[1].wet);
     await hit('tab1');
     await hit('market-crop-1');
@@ -251,11 +251,183 @@ async function harvestCorners({ read, hit, go, drag, camera }) {
     await go(14);
     await go(13);
     assert.equal((await read()).picked, 6);
-    await hit('tool-harvest');
     await hit('batch-reap');
     const final = await read();
     assert.ok(final.plots.every(p => p === null));
     assert.equal(final.picked, 16);
+}
+
+async function canopyOverlap({ page, hit, go, read, drag }) {
+    // The upper right tomato of plot 1 is in the projection of empty plot 0.
+    // Select a packet to ensure tapping that fruit can never plant behind it.
+    await go(4);
+    await hit('pick-all');
+    await hit('seed-pick-0');
+    const before = await read();
+    assert.equal(await page.evaluate(() => farm().follow), 'plant');
+    const point = [-27, 44];
+    const sites = await page.evaluate(([x,y]) => {
+        const scene = farm().scene;
+        return [scene.lens.at({ x,y }), scene.at({ x,y })];
+    }, point);
+    assert.deepEqual(sites, [0, 1]);
+    await drag(point);
+    const after = await read();
+    assert.deepEqual(after.plots.slice(0, 2), [null, null]);
+    assert.equal(after.picked, before.picked + 1);
+    assert.equal(after.coins, before.coins);
+    assert.deepEqual(after.seeds, before.seeds);
+    await go(3);
+    await hit('market-cancel');
+    assert.deepEqual(await read(), after, 'A hidden packet must never auto-plant');
+}
+
+async function expandDeed({ page, hit, read, go, camera, drag, field }) {
+    await hit('lens-zoom');
+    await drag([0,0],[-20,40]);
+    const before = await field(9);
+    await go(9);
+    await hit('expand-9');
+    const f = await read();
+    assert.deepEqual([f.coins,f.plots.length,f.plots[9]], [0,10,null]);
+    assert.equal((await camera())[2], 1.2);
+    const after = await field(9);
+    assert.ok(Math.abs(before[0]-after[0]) < 1 && Math.abs(after[1]-before[1]) < 65);
+    await go(9);
+    await hit('seed-pick-0');
+    assert.equal((await read()).plots[9].crop, 0);
+    await hit('lens-reset');
+    await go(10);
+    assert.equal(await page.evaluate(() => farm().buttons.some(b => b.id === 'expand-10')), false);
+    await hit('expand-cancel');
+    assert.equal((await read()).plots.length, 10);
+}
+
+async function noTray({ page, drag, hit, read, go, button, hold, release, field }) {
+    const initial = await read();
+    const controls = () => page.evaluate(() => farm().buttons.map(b => b.id));
+    assert.ok(!(await controls()).some(id => id.startsWith('tool-') || id.startsWith('batch-')));
+    for (const x of [-132, -44, 44, 132]) await drag([x, -242]);
+    assert.deepEqual(await read(), initial);
+    assert.equal(await page.evaluate(() => farm().blocking), false);
+    await go(0);
+    await hit('seed-pick-0');
+    await button('change-seed');
+    await go(1);
+    assert.deepEqual((await read()).plots.slice(1), Array(5).fill(null));
+    await hit('market-cancel');
+    assert.equal((await read()).coins, initial.coins);
+    assert.equal((await read()).seeds[0], 0);
+    await go(1);
+    await hit('seed-pick-1');
+    await hit('change-seed');
+    await hit('seed-pick-2');
+    await go(2);
+    assert.deepEqual((await read()).plots.slice(0,3).map(p => p.crop), [0,1,2]);
+    await go(0);
+    assert.ok((await read()).plots[0].wet);
+    await hit('batch-irrigate');
+    assert.ok((await read()).plots.slice(0,3).every(p => p.wet));
+    await go(1); // A wet tomato still has weeds here. First touch should weed it.
+    assert.equal((await read()).plots[1].trouble, '');
+    await hit('plot-detail-1');
+    const before = await read();
+    await hold(await button('feed-1'));
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    await release();
+    assert.deepEqual(await read(), before);
+    await drag(await field(1), await field(4), await field(1));
+    assert.deepEqual(await read(), before);
+    assert.ok(!(await controls()).some(id => id.startsWith('feed-')));
+}
+
+async function fieldSounds({ page, hit, go, read }) {
+    await page.waitForFunction(() => farm().audio.clips.farm_seed && farm().audio.clips.farm_water);
+    await go(0);
+    await hit('seed-pick-0');
+    await page.waitForFunction(() => farm().audio.farmVoices.some(v => v.source.clip === farm().audio.clips.farm_seed));
+    await page.waitForTimeout(420);
+    await go(0);
+    assert.equal((await read()).plots[0].wet, true);
+    await page.waitForFunction(() => farm().audio.farmVoices.some(v => v.source.clip === farm().audio.clips.farm_water));
+    await page.waitForTimeout(450);
+    const audio = await page.evaluate(() => {
+        const a = farm().audio;
+        const active = () => a.farmVoices.filter(v => v.hold > 0).map(v => [v.source.clip.name, v.source.volume]);
+        a.farmFx('water');
+        for (let i=0;i<20;i++) a.farmFx('irrigate');
+        const one = active();
+        a.tick(.14);
+        a.farmFx('sow');
+        const two = active();
+        a.tick(.14);
+        a.farmFx('feed');
+        const max = a.farmVoices.length;
+        const intact = a.farmVoices.every(v => v.source.clip !== a.clips.farm_feed);
+        a.setSuspended(true);
+        a.farmFx('plant');
+        const paused = a.farmVoices.every(v => v.source.clip === null && !v.source.playing && !v.hold);
+        a.setSuspended(false);
+        return { one, two, max, intact, paused };
+    });
+    assert.equal(audio.one.length, 1);
+    assert.equal(audio.two.length, 2);
+    assert.equal(audio.max, 2);
+    assert.equal(audio.intact && audio.paused, true);
+    assert.ok(audio.one[0][1] <= .221 && audio.two[1][1] <= .221);
+    await hit('settings');
+    await hit('audio-effects');
+    await hit('close-settings');
+    await go(1);
+    await hit('seed-pick-1');
+    assert.equal((await read()).plots[1].crop, 1);
+    assert.equal(await page.evaluate(() => farm().audio.farmVoices.every(v => !v.source.clip && !v.hold)), true);
+}
+
+async function holdToInspect({ page, hold, release, read, hit, drag, field, button }) {
+    const before = await read();
+    const start = await field(0);
+    await hold(start);
+    await page.waitForFunction(() => farm().dialog === 'detail');
+    await release();
+    await button('feed-0');
+    await hit('feed-cancel');
+    assert.deepEqual(await read(), before, 'Holding a sprout must not water it or use a bag');
+    await hold(start, [start[0]+32, start[1]+22], start);
+    await page.evaluate(() => advance(600));
+    await release();
+    assert.equal(await page.evaluate(() => farm().blocking), false);
+    assert.deepEqual(await read(), before);
+    await hold(start);
+    await page.waitForFunction(() => farm().dialog === 'detail');
+    await release();
+    const yes = await button('feed-0');
+    await drag(yes);
+    await drag(yes);
+    const after = await read();
+    assert.equal(after.bags, before.bags-1);
+    assert.deepEqual([after.plots[0].wet, after.plots[0].fed], [false, true]);
+    assert.equal(after.plots[0].end, before.plots[0].end-15000);
+    assert.equal(after.coins, before.coins);
+}
+
+async function fieldTrouble({ page, hit, go, read, drag }) {
+    const before = await read();
+    await go(0);
+    await drag([0,-150]);
+    assert.deepEqual(await read(), before);
+    await page.evaluate(() => advance(400));
+    await go(0);
+    await hit('care-weed-0');
+    const weed = await read();
+    assert.deepEqual([weed.plots[0].wet, weed.plots[0].trouble], [false, '']);
+    await go(1);
+    await hit('care-water-1');
+    assert.equal((await read()).plots[1].trouble, 'bug');
+    await go(1);
+    const f = await read();
+    assert.deepEqual([f.plots[1].wet,f.plots[1].trouble,f.bags,f.coins], [true,'',before.bags,before.coins]);
 }
 
 async function main() {
@@ -275,6 +447,17 @@ async function main() {
             ticket: { id: 2, i: 2, qty: 5, price: 75 }, stock: [12, 5, 29, 10, 8, 9] }), bulkShopStock);
         await exercise(browser, origin, 320, 568, save(16, { level: 11, plots: Array.from({ length: 16 },
             () => ({ ...sprout(), start: epoch - 31000, end: epoch - 1000 })) }), harvestCorners);
+        const tomato = { ...sprout(), crop: 1, start: epoch - 91000, end: epoch - 1000 };
+        const plots = Array(16).fill(null);
+        plots[1] = tomato;
+        await exercise(browser, origin, 390, 844, save(16, { level: 11, plots }), canopyOverlap);
+        await exercise(browser, origin, 390, 844, save(9, { level: 6, coins: 220 }), expandDeed);
+        await exercise(browser, origin, 390, 844, save(6, { seeds: [1, 2, 2, 0, 0, 0] }), noTray);
+        await exercise(browser, origin, 390, 844, save(6, {}), fieldSounds);
+        await exercise(browser, origin, 390, 844, save(6, {
+            plots: [sprout(), null, null, null, null, null] }), holdToInspect);
+        await exercise(browser, origin, 390, 844, save(6, { plots: [
+            {...sprout(), trouble:'weed'}, {...sprout(), trouble:'bug'}, null, null, null, null] }), fieldTrouble);
         for (const [width, height, capsule, bottom] of [[320, 568, 55, 8], [390, 844, 78, 34], [430, 932, 88, 34]]) {
             await exercise(browser, origin, width, height, save(6, { bags: 1, plots: [sprout(), sprout(), null, null, null, null] }),
                 lastBag, { top: capsule - 30, capsule, bottom });

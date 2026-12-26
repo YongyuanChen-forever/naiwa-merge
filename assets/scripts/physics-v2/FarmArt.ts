@@ -1,5 +1,6 @@
 import {Graphics} from 'cc';
 import {paint,fillBox} from '../render/UIPrimitives';
+import type {FieldGrid} from './FarmLens';
 import type {Plant} from './FarmCore';
 import {cropIcon,cropCluster} from './FarmCrops';
 
@@ -25,17 +26,47 @@ function shape(g:Graphics,c:string,...p:number[]){
 export function produce(g:Graphics,x:number,y:number,i:number,s:number){
     cropIcon(g,x,y,i,44*s);
 }
-// Soft trapezoids share their receding edges with FarmLens.at. Stack the
-// contact shadow, cut face, lip and ridges rather than scaling a flat tile.
-function mound(g:Graphics,y:number,r:number,c:string,alpha=255){
-    const h=r*.59;
+// Both diagonals come from the same projection that the lens tests on touch.
+// The soil top stays flat. Its drop shadow and two cut faces sit below it.
+function mound(g:Graphics,y:number,w:number,h:number,c:string,alpha=255){
     g.fillColor=paint(c,alpha);
-    g.moveTo(-r+13,y+h);g.lineTo(r-13,y+h);
-    g.quadraticCurveTo(r-4,y+h,r-3,y+h-9);
-    g.lineTo(r+1,y-h+11);g.quadraticCurveTo(r+2,y-h,r-11,y-h);
-    g.lineTo(11-r,y-h);g.quadraticCurveTo(-r-2,y-h,1-r,y-h+11);
-    g.lineTo(4-r,y+h-10);g.quadraticCurveTo(5-r,y+h,13-r,y+h);
+    g.moveTo(-6,y+h-2);g.quadraticCurveTo(0,y+h+2,6,y+h-2);
+    g.lineTo(w-3,y+4);g.quadraticCurveTo(w+3,y,w-3,y-4);
+    g.lineTo(6,y-h+2);g.quadraticCurveTo(0,y-h-2,-6,y-h+2);
+    g.lineTo(3-w,y-4);g.quadraticCurveTo(-3-w,y,3-w,y+4);
     g.close();g.fill();
+}
+function ridges(g:Graphics,index:number,w:number,h:number,wet:boolean){
+    const small=w<50,rows=small?4:5;
+    const dark=wet?'#51291D':'#8F411C',mid=wet?'#80432D':'#C97035';
+    for(let row=0;row<rows;row++){
+        const t=(row-(rows-1)/2)*.79/(rows-1);
+        const a=t*w,b=t*h,phase=(index*7+row*4)*.61;
+        // Each row is one soft ridge, with irregular highlights fixed to the bed.
+        for(let layer=0;layer<2;layer++){
+            const y=b-2+layer*2;
+            g.fillColor=paint(layer?mid:dark);
+            const u=w*.34,v=h*.34;
+            g.moveTo(a-u-3,y+v-3);
+            g.quadraticCurveTo(a-u-7,y+v+3,a-u+3,y+v+4);
+            g.quadraticCurveTo(a+Math.sin(phase)*3,y+6,a+u+3,y-v+3);
+            g.quadraticCurveTo(a+u+7,y-v-4,a+u-3,y-v-4);
+            g.quadraticCurveTo(a+Math.sin(phase)*2,y-6,a-u-3,y+v-3);g.fill();
+        }
+        const pieces=small?5:6;
+        for(let k=0;k<pieces;k++){
+            const r=phase+k*2.63,u=(k/(pieces-1)-.5)*.66+.02*Math.sin(r);
+            const x=a+w*u,y=b-h*u+Math.sin(r*3)*1.1;
+            const radius=2.9+1.43*Math.cos(r*4);
+            oval(g,x+.3,y-.6,radius+.7,radius*.72,wet?'#63331F':'#AA5223');
+            oval(g,x-.4,y+1,radius,radius*.61,wet?'#A6643C':'#ED9550');
+            if(k%3===1)oval(g,x-1,y+1.6,radius*.5,.77,wet?'#D6A479':'#FFD188');
+        }
+        if(wet&&row%2===0){
+            const t=.21*Math.sin(phase*4),x=a+w*t,y=b-h*t;
+            oval(g,x,y,6,2.4,'#4B3428');oval(g,x-1,y+1,4.8,1.6,'#589398');oval(g,x-2,y+1.4,2.3,.87,'#CEFBFB');
+        }
+    }
 }
 function lock(g:Graphics,x:number,y:number){
     dot(g,x,y+4,6.5,brown);dot(g,x,y+4,4,'#ADCA52');
@@ -62,74 +93,60 @@ function marker(g:Graphics,x:number,y:number,id:string){
         line(g,x-5,y,x+5,y,3,'#6A5639');
     }
 }
-export function plot(g:Graphics,i:number,p:Plant|null|undefined,now:number,selected:boolean,unavailable:boolean,next:boolean,available:boolean){
-    const wet=!!p?.wet,phase=i*2.137;
+export function plot(g:Graphics,i:number,p:Plant|null|undefined,now:number,selected:boolean,unavailable:boolean,
+    next:boolean,available:boolean,grid:FieldGrid){
+    const wet=!!p?.wet,{half:w,rise:h}=grid;
     const tuft=(x:number,y:number)=>{
         sprout(g,x,y,-5,6,'#719F2E');sprout(g,x,y,1,8,'#FFEB80');sprout(g,x,y,6,5,'#9ECE35');
     };
     if(p===undefined){
-        // Leave the unused meadow continuous. Only the next deed has a sign.
+        if(!next&&!grid.large){
+            // The two resting beds complete the original garden silhouette.
+            mound(g,-3,w-2,h-2,'#789631',126);mound(g,0,w-2,h-2,'#C0D961');
+            mound(g,0,w-5,h-4,'#AFCE48');
+        }
+        if(next){
+            mound(g,-6,w-1,h-1,'#687D26',190);mound(g,0,w-1,h-1,'#F9EC9A');mound(g,0,w-4,h-3,'#A6CA48');
+        }
+        for(let j=0;j<5;j++){
+            const x=w*.62*Math.sin(17*i+j*4.7),y=(1-Math.abs(x)/w)*h*.65*Math.cos(i*11+j*3);
+            if(next&&Math.abs(x)<20)continue;
+            tuft(x,y-4);
+            if(j===1)dot(g,x+3,y+3,2.3,milk);
+        }
+        if(!next)return;
         for(const d of [-1,1]){
-            const x=34*d,y=Math.sin(phase+d)*12;
-            oval(g,x+2,y-3,6,2,'#50732A',104);
-            fillBox(g,x,y,5,10,1,'#976131');oval(g,x,y+5,3,1.7,'#FFE8AD');
-            tuft(x-5,y-5);
+            const x=(w-10)*d;
+            oval(g,x+2,-4,6,2,'#50732A',104);
+            fillBox(g,x,0,5,10,1,'#976131');oval(g,x,5,3,1.7,'#FFE8AD');
         }
-        if(!next){
-            for(let j=0;j<4;j++){
-                const x=23*Math.sin(phase+j*9),y=16*Math.sin(i+j*2.3);
-                tuft(x,y);if(j===1)dot(g,x+3,y+5,2.8,milk);
-            }
-            return;
-        }
-        mound(g,-5,41,'#809232',130);mound(g,-1,41,'#F3D899');mound(g,0,39,'#A6C94A');
-        for(const d of [-1,1])for(let j=0;j<3;j++)tuft(d*(18+j*5),-16+j*11);
-        fillBox(g,0,-8,7,24,2,'#974D20');fillBox(g,0,4,38,29,6,'#814621');
-        fillBox(g,0,6,36,26,5,'#FFDF88');if(available){
+        oval(g,2,-15,14,4,'#658325',158);
+        fillBox(g,0,-7,7,18,2,'#974D20');fillBox(g,0,4,38,29,6,'#814621');
+        fillBox(g,0,6,36,26,5,'#FFDF88');
+        if(available){
             dot(g,0,6,11,'#36844F');line(g,-7,6,7,6,3,milk);line(g,0,-1,0,13,3,milk);
         }else lock(g,0,6);
         return;
     }
-    mound(g,-10,43,'#4C661C',120);
-    if(selected)mound(g,-3,45,'#FFFACC');
-    mound(g,-8,42,selected?'#FFB617':wet?'#41251A':'#713613');
-    mound(g,-5,42,wet?'#5D321E':'#A85626');
-    for(let k=0;k<7;k++){
-        const x=k*10-30;
-        oval(g,x,-26,4,2+Math.sin(phase+k),wet?'#4A2A1A':'#82431A');
-    }
-    mound(g,0,42,selected?'#FFFF91':wet?'#9C6437':'#EB9B51');
-    mound(g,0,40,wet?'#643820':'#A55125');
-    for(let j=0;j<4;j++){
-        const y=16-j*11,w=31+j*1.3,h=4.7+Math.sin(phase+j)*.7;
-        const tilt=Math.sin(phase*7+j)*1.1;
-        for(const k of [-1,1]){
-            g.fillColor=paint(k===1?(wet?'#814829':'#BF6D34'):(wet?'#4D261B':'#89431F'));
-            const t=y+k*1.3;
-            g.moveTo(-w,t-h);g.quadraticCurveTo(-w-7,t,-w,t+h);
-            g.quadraticCurveTo(0,t+h+tilt,w,t+h-.3);
-            g.quadraticCurveTo(w+6,t,w,t-h);g.quadraticCurveTo(-4,t-h+tilt,-w,t-h);g.fill();
-        }
-        for(let a=0;a<6;a++){
-            const t=phase*3+a*5.6+j*9.7,x=-29+a*11+Math.cos(t)*3,v=y+Math.sin(3*t)*2,r=2.5+1.1*Math.cos(2*t);
-            oval(g,x+1,v-1,r+1,r*.64,wet?'#5E311B':'#9F4E22');
-            oval(g,x,v+1,r,r*.67,wet?'#955C38':'#DF8746');
-            if(a%3===1)oval(g,x-1,v+1.6,r*.72,.74,wet?'#C78F61':'#FFC774');
-        }
-        if(wet){
-            const wx=23*Math.sin(phase+j*4);
-            oval(g,wx,y-3,7,2,'#443129');oval(g,wx-1,y-2,5.5,1.3,'#659296');oval(g,wx-2,y-1.7,2.6,.8,'#CDFBFA');
-        }
-    }
-    tuft(-38,-24);tuft(36,-26);
-    if(i%3===1){dot(g,39,-21,3,milk);dot(g,39,-21,1.3,'#F4A12B');}
+    mound(g,-9,w+1,h+1,'#4B6119',128);
+    mound(g,-6,w,h,selected?'#CE7E12':wet?'#422117':'#693315');
+    mound(g,-3,w,h,wet?'#60301F':'#A35021');
+    shape(g,wet?'#502519':'#88401B',0,-h-5,w-2,-6,w-2,0,0,-h+4);
+    if(selected)mound(g,-1,w+3,h+2,'#FFCB31');
+    mound(g,0,w,h,selected?'#FFFDA5':wet?'#B78051':'#F4B363');
+    mound(g,0,w-(selected?5:3),h-(selected?4:2),wet?'#66361F':'#A85425');
+    ridges(g,i,w,h,wet);
+    if(i%3!==1)tuft(-w+8,-6);
+    if(i%3===1){tuft(w-9,-7);dot(g,w-8,0,2.6,milk);dot(g,w-8,0,1.1,'#F6A025');}
     if(!p)return;
-    cropCluster(g,0,0,p,now);
-    if(p.fed)for(let k=0;k<3;k++)dot(g,-25+k*4,-16+2*(k%2),2,'#FFE790');
-    if(now>=p.end)marker(g,29,-15,unavailable?'taken':'ready');
+    cropCluster(g,0,0,p,now,grid.large);
+    if(p.fed)for(let k=0;k<3;k++)dot(g,-w*.52+k*4,-6+2*(k%2),2,'#FFE790');
+    if(now>=p.end)marker(g,0,13-h,unavailable?'taken':'ready');
     else{
-        if(!p.wet)marker(g,26,p.trouble?-13:5,'water');
-        if(p.trouble)marker(g,26,11,p.trouble);
+        const both=p.trouble&&!p.wet;
+        const front=both?20-h:14-h;
+        if(!p.wet)marker(g,both?-11:0,front,'water');
+        if(p.trouble)marker(g,both?11:0,front,p.trouble);
     }
 }
 export function coin(g:Graphics,x:number,y:number){

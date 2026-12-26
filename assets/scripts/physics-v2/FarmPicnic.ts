@@ -1,4 +1,4 @@
-import {BED} from './FarmLens';
+import {BED,signsVisible} from './FarmLens';
 import {Graphics,Node,Label,Sprite,SpriteFrame,UITransform,isValid} from 'cc';
 import {picnicTexture} from './FarmAssets';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
@@ -195,7 +195,7 @@ export class FarmPicnic {
         const t=this.time+=dt;
         this.basketNode.setPosition(-45,120+Math.sin(t*3)*1.6);
         const w=this.bank.parent!;
-        this.basketNode.active=w.position.y+120*w.scale.y<=260;
+        this.basketNode.active=signsVisible(w.position.y,w.scale.y);
         this.small.root.active=this.hasTable&&w.position.y>55;
         if(this.bank.active&&this.small.root.active)this.small.animate(t,tourTime??-1);
         if(tourTime!==null){

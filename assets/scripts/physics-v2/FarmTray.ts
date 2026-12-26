@@ -1,10 +1,8 @@
-import {dot,lensArt,oval} from './FarmArt';
-import {CROPS,nextXp} from './FarmCore';
-import {seedPacket} from './FarmMarket';
+import {dot,lensArt} from './FarmArt';
+import {nextXp} from './FarmCore';
 import {toolArt} from './FarmTools';
 import type {FarmUI} from './FarmUI';
 
-export type Hand='water'|'feed'|'harvest'|'plant';
 const cream='#FFFBE9',wood='#87401F',green='#245734';
 export function resourcesBar(ui:FarmUI,settings:()=>void){
     const {g,me,area,box,word}=ui;
@@ -28,9 +26,9 @@ export function resourcesBar(ui:FarmUI,settings:()=>void){
     dot(g,163,351,10.8,green);dot(g,163,351,5,cream);
     area('settings',163,351,55,56,settings);
 }
-export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void,compact:boolean){
+export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void){
     const {g,box,word,area,change}=ui;
-    if(!compact)for(const [x,w,s,id] of [[-123,123,meal,'meals'],[-12,83,'小院','yard']] as const){
+    for(const [x,w,s,id] of [[-123,123,meal,'meals'],[-12,83,'小院','yard']] as const){
         box(x,276,w,40,wood,12);box(x,278,w-3,39,'#DB8B3E',12);
         box(x,280,w-7,32,'#FFE5A6',9);
         const a=x-w/2+20;
@@ -45,34 +43,4 @@ export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,r
         lensArt(g,x,280,x===159,zoomed);
         area(x===159?'lens-reset':'lens-zoom',x,280,58,58,x===159?reset:zoom);
     }
-}
-export function tray(ui:FarmUI,hand:Hand|null,onPick:(h:Hand)=>void){
-    const {box,g,seed,me,word,area}=ui,y=-243;
-    box(0,y-5,372,94,'#69371F',24);
-    box(0,y-1,372,95,'#C67B38',23);
-    box(0,y+2,369,93,'#FFCA72',22);
-    box(0,y+2,359,86,'#7B3D1E',20);
-    box(0,y,354,78,'#AE602F',18);
-    for(let i=0;i<4;i++){
-        box(0,y-29+i*19,350,17,i%2?'#CE8140':'#D98946',8);
-        for(let j=0;j<6;j++)oval(g,j*52-149+Math.sin(i+j)*11,y-34+i*19,12,1,'#EC9D52');
-    }
-    (['plant','water','feed','harvest'] as const).forEach((id,i)=>{
-        const x=(i-1.5)*88,active=hand===id,cy=y+(active?14:10);
-        if(active){
-            box(x,y+6,84,92,'#FFFABA',17);
-            box(x,y+6,79,86,'#599339',15);box(x,y+8,73,79,'#EBF6A4',13);
-        }
-        oval(g,x+1,cy-21,30,6,'#633118',112);
-        if(!i)seedPacket(g,x,cy,seed,53);
-        else toolArt(g,id,x,cy,60);
-        const n=i===0?me.seeds[seed]:i===2?me.bags:-1;
-        if(n>=0){
-            box(x+25,cy+17,31,23,wood,11);box(x+25,cy+18,29,21,n?cream:'#FFE088',10);
-            word(String(n),x+25,cy+18,28,14,wood);
-        }
-        box(x,y-27,65,20,active?green:'#FFE9AB',10);
-        word([CROPS[seed].name+'种子','浇水加速',me.bags?'施肥':'补肥料','收获'][i],x,y-27,64,14,active?cream:wood);
-        area('tool-'+id,x,y+1,87,90,()=>onPick(id));
-    });
 }
