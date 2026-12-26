@@ -1,6 +1,13 @@
 # 合成奶家军 1.1.8
 
-本仓库根目录是 1.1.8 微信上传包对应的 Cocos Creator 3.8.8 工程。用 Creator 打开根目录，或在 Windows 运行以下命令。
+本仓库根目录是 1.1.8 微信上传包对应的 Cocos Creator 3.8.8 工程。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
+
+~~~powershell
+git clone https://github.com/YongyuanChen-forever/naiwa-merge.git naiwa-1.1.8
+Set-Location -LiteralPath .\naiwa-1.1.8
+~~~
+
+在 Windows 工程根目录运行以下命令。
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-8
