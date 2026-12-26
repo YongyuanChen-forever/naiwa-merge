@@ -1,10 +1,11 @@
-import {Graphics,Node,resources,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,Texture2D} from 'cc';
+import {Graphics,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
-import type {Farm} from './FarmCore';
-import {FIELDS,FarmLens} from './FarmLens';
+import {areaLevel,type Farm} from './FarmCore';
+import {FIELDS,FarmLens,PAINT_ORDER} from './FarmLens';
 import {dot,oval,plot} from './FarmArt';
 import {FarmCareFx} from './FarmCareFx';
+import {orchardTexture} from './FarmAssets';
 import {FarmBreeze} from './FarmBreeze';
 import {FarmCompanion} from './FarmCompanion';
 
@@ -14,6 +15,7 @@ export class FarmScene {
     private readonly farmer:Node;
     private readonly people:Node[]=[];
     private readonly plots:Graphics[]=[];
+    private readonly fieldLayer:Node;
     private readonly keys:string[]=[];
     private readonly signs:Node[]=[];
     private visiting=false;
@@ -49,8 +51,10 @@ export class FarmScene {
             for(const d of [-1,1])dot(g,d*(w/2-6),2,1.7,'#A3602D');
             const l=title(sign,'Name',text,w-16,15,'#633915');l.isBold=true;l.node.setPosition(0,2);
         }
-        for(const [x,y] of FIELDS){
-            const n=uiNode(world,'Furrow');n.setPosition(x,y);this.plots.push(n.addComponent(Graphics));
+        this.fieldLayer=uiNode(world,'KitchenGarden');
+        for(const i of PAINT_ORDER){
+            const [x,y]=FIELDS[i];
+            const n=uiNode(this.fieldLayer,'Furrow'+i);n.setPosition(x,y);this.plots[i]=n.addComponent(Graphics);
         }
         for(let k=0;k<2;k++){
             const n=uiNode(world,'Butterfly'),g=n.addComponent(Graphics);
@@ -62,12 +66,12 @@ export class FarmScene {
             oval(g,0,0,1.2,5,'#4B3732');this.butterflies.push(n);
         }
         // One reusable selection frame sits above the last plotted tile, including at 1.2×.
-        const focus=this.focus=uiNode(world,'SelectedPlot');
+        const focus=this.focus=uiNode(this.fieldLayer,'SelectedPlot');
         const line=focus.addComponent(Graphics);
         for(const c of [-1,1]){
             line.lineWidth=4;line.strokeColor=paint('#FFF89F');
-            line.moveTo(42*c,9);line.lineTo(55*c,1);line.lineTo(42*c,-7);line.stroke();
-            dot(line,c*54,1,4,'#E4931B');dot(line,c*54,1,2.5,'#FFFAC3');
+            line.moveTo(36*c,10);line.lineTo(42*c,1);line.lineTo(36*c,-8);line.stroke();
+            dot(line,c*42,1,4,'#E4931B');dot(line,c*42,1,2.5,'#FFFAC3');
         }
         focus.active=false;
         this.effects=new FarmCareFx(world);
@@ -76,7 +80,7 @@ export class FarmScene {
             g.fillColor=paint('#FFFFFF');
             g.moveTo(0,7);g.lineTo(1.3,1.5);g.lineTo(5,0);g.lineTo(1.3,-1.5);g.lineTo(0,-7);
             g.lineTo(-1.3,-1.5);g.lineTo(-5,0);g.lineTo(-1.3,1.5);g.close();g.fill();
-            this.shimmer.push(n);const [x,y]=[[-149,61],[157,48],[-76,-156],[102,226],[-114,206]][i];n.setPosition(x,y);
+            this.shimmer.push(n);const [x,y]=[[-180,96],[175,97],[-76,-156],[102,226],[-114,206]][i];n.setPosition(x,y);
         }
         this.shade=uiNode(parent,'DimValley');const dim=this.shade.addComponent(Graphics);
         dim.fillColor=paint('#102F29',121);dim.rect(-1200,-1400,2400,2800);dim.fill();
@@ -85,9 +89,9 @@ export class FarmScene {
     load(){
         if(this.loading||this.ready||this.stopped)return;
         this.loading=true;
-        resources.load('milk-valley/texture',Texture2D,(err,tex)=>{
+        orchardTexture('milk-valley',tex=>{
             this.loading=false;
-            if(this.stopped||!isValid(this.scenery)||err||!tex)return;
+            if(this.stopped||!isValid(this.scenery)||!tex)return;
             // Only the sky and grass edge extend on tall screens. The village itself keeps its aspect.
             const w=590,h=w*tex.height/tex.width,mid=-27;
             const part=(name:string,y:number,height:number,strip:number,band=2)=>{
@@ -125,29 +129,42 @@ export class FarmScene {
         this.world.setScale(z,z,1);
         for(const sign of this.signs)sign.active=!this.visiting&&this.world.position.y+115*z<=260;
     }
+    press(i:number){
+        const k=i>=0?i:this.selection,point=FIELDS[k];
+        this.focus.active=!!point;
+        if(point)this.focus.setPosition(point[0],point[1]);
+    }
+    private selection=-1;
     animateFields(ids:number[],type:string,previous:Farm['plots']){
-        this.effects.play(ids,type,previous);
+        this.effects.play(ids,type,previous,this.lens.inset);
     }
     clearFeedback(){this.effects.clear();this.companion.clear();}
     reset(){
         this.lens.reset();this.position();this.clearFeedback();
     }
-    refresh(f:Farm,now:number,selected:number,who:number,visitor:string,open:boolean,guide=false){
-        this.shade.active=!open;
+    refresh(f:Farm,now:number,selected:number,who:number,visitor:string,open:boolean,targets:readonly number[]=[],shop=false){
+        this.shade.active=!open&&!shop;
+        this.fieldLayer.active=!shop;
+        this.lens.count=f.plots.length;
+        this.fieldLayer.setPosition(this.lens.inset,0);
+        this.selection=open?selected:-1;
         const active=FIELDS[selected];
         this.focus.active=!!active&&open;
         if(this.focus.active)this.focus.setPosition(active[0],active[1]);
         this.visiting=!!visitor;
-        this.signs.forEach(n=>n.active=!visitor&&this.lens.y+115*this.lens.zoom<=260);
+        this.signs.forEach(n=>n.active=!visitor&&!shop&&this.lens.y+115*this.lens.zoom<=260);
         this.people.forEach((n,i)=>n.active=i===who);
         if(!open){this.clearFeedback();return;}
         for(let i=0;i<FIELDS.length;i++){
             const p=f.plots[i],taken=!!(visitor&&p&&(p.taken.includes(visitor)||p.taken.length>=2||now<f.dogUntil));
             const growth=p?(now>=p.end?10:Math.floor((now-p.start)/Math.max(1,p.end-p.start)*9)):0;
-            const focused=selected===i||guide&&p===null;
-            const key=[p===undefined,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
+            const focused=selected===i||targets.includes(i);
+            const next=i===f.plots.length&&!visitor;
+            this.plots[i].node.active=this.lens.inset===0||i<9;
+            const available=next&&f.level>=areaLevel(i);
+            const key=[next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
             if(this.keys[i]===key)continue;
-            const g=this.plots[i];g.clear();plot(g,i,p,now,focused,taken);this.keys[i]=key;
+            const g=this.plots[i];g.clear();plot(g,i,p,now,focused,taken,next,available);this.keys[i]=key;
         }
         this.tick(0);
     }
@@ -161,7 +178,7 @@ export class FarmScene {
         }
         for(let i=0;i<this.butterflies.length;i++){
             const n=this.butterflies[i],a=t+i*5;
-            n.setPosition((i?1:-1)*(132+28*Math.sin(a*.81)),65+13*Math.cos(a*1.4)+4*Math.sin(a*3));
+            n.setPosition((i?1:-1)*(139+32*Math.sin(a*.81)),87+9*Math.cos(a*1.4)+4*Math.sin(a*3));
             n.setScale(.63+.35*Math.sin(a*12),.92,1);n.angle=24*Math.sin(a*1.6);
         }
         this.effects.tick(dt);

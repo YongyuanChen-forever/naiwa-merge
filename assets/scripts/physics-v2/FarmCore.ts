@@ -1,4 +1,6 @@
 // Shared, server-clocked rules. Callers commit a snapshot only after the entire action succeeds.
+export const INITIAL_FIELDS=6,MAX_FIELDS=16;
+export const MAX_SEED_BUY=99,BAG_COST=5,DOG_COST=30,DOG_DURATION=3600000;
 export const CROPS=[
     {name:'萝卜',time:30,cost:3,sell:2,xp:4,level:1,color:'#FF813D'},
     {name:'番茄',time:90,cost:6,sell:4,xp:7,level:1,color:'#F75837'},
@@ -33,9 +35,14 @@ export interface Farm {
     ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
     yard?:Yard; // Added on a successful write, never by reading an older save.
 }
-export interface Action {type:string;slot?:number;crop?:number}
+export interface Action {
+    type:string;slot?:number;crop?:number;
+    qty?:number;cost?:number; // Confirmed quantity and total price, never a unit-price override.
+    forSow?:boolean; // Restock exactly the shortfall without sowing.
+    quote?:string; // State at the time the sale was offered.
+}
 export function makeFarm(now:number):Farm {
-    return {level:1,xp:0,coins:40,seeds:[6,3,0,0,0,0],stock:CROPS.map(()=>0),plots:Array(6).fill(null),
+    return {level:1,xp:0,coins:40,seeds:[6,3,0,0,0,0],stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
         dogUntil:0,bags:2,day:-1,orders:0,log:[],picked:0,visits:0,ticket:issue(0,1),picnic:0};
 }
 export function cropAt(f:Farm,i:number,now:number,slot:number):Plant {
@@ -44,7 +51,9 @@ export function cropAt(f:Farm,i:number,now:number,slot:number):Plant {
 }
 export const dayOf=(ms:number)=>Math.floor((ms+28800000)/86400000);
 export const nextXp=(level:number)=>level*18;
+export const areaLevel=(n:number)=>n-4;
 export const areaCost=(n:number)=>(n-5)*55;
+export const feedAdvance=(p:Plant,now:number)=>p.fed?0:Math.max(0,Math.min(p.end-now,CROPS[p.crop].time*500));
 export const yieldOf=(p:Plant)=>4+Number(p.wet)+Number(p.cared)-Number(!!p.trouble)-p.taken.length;
 function issue(id:number,level:number):Ticket{
     const n=CROPS.filter(c=>c.level<=level).length,i=id%n,qty=3+id%3;
@@ -166,6 +175,26 @@ export function extraValue(f:Farm,now?:number){
     const keep=reservedStock(f,now);
     return f.stock.reduce((sum,n,i)=>sum+Math.max(0,n-keep[i])*CROPS[i].sell,0);
 }
+// Equal totals can hide a different order, reservation or item mix.
+export function saleQuote(f:Farm,now:number):string{
+    const o=order(f),y=f.yard;
+    return JSON.stringify([dayOf(now),o.id,o.i,o.qty,o.price,f.picnic??0,y?.day,y?.pick,y?.rank,y?.done,
+        f.stock,reservedStock(f,now),CROPS.map(c=>c.sell)]);
+}
+function sell(f:Farm,a:Action,now:number){
+    const single=a.type==='sell'||a.type==='sellExtra'&&a.crop!==undefined,i=a.crop??-1;
+    if(single)requireRule(Number.isInteger(i)&&CROPS[i],'请选择要卖的收成');
+    requireRule(a.slot===undefined||a.slot===dayOf(now),'已换日，请核对预留后再卖');
+    requireRule(a.quote===saleQuote(f,now),'库存或订单已更新，请重新核价');
+    const extra=a.type==='sellExtra',keep=reservedStock(f,now);
+    const qty=f.stock.map((n,k)=>single&&k!==i?0:extra?Math.max(0,n-keep[k]):n);
+    const amount=qty.reduce((sum,n,k)=>sum+n*CROPS[k].sell,0);
+    requireRule(amount>0,extra?'已为各项订单留货，暂无多余收成':single?'仓库里没有'+CROPS[i].name:'仓库还没有收成');
+    requireRule(Number.isSafeInteger(f.coins+amount),'金币数量超出上限');
+    for(let k=0;k<qty.length;k++)f.stock[k]-=qty[k];
+    f.coins+=amount;
+    return note(f,'出售'+(extra?'多余':'')+(single?CROPS[i].name:extra?'收成':'全部收成')+'，金币 +'+amount);
+}
 function deliver(f:Farm,a:Action){
     const stage=f.picnic??0,o=order(f),shared=sharedPicnic(f);
     const party=a.type==='picnic';
@@ -203,7 +232,11 @@ export function act(self:Farm,a:Action,now:number,other?:Farm,actorCode='邻居'
 }
 function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCode:string){
     const f=other??self,visitor=!!other,slot=a.slot??-1,i=a.crop??-1,c=CROPS[i],p=f.plots[slot];
-    const pay=(n:number)=>{requireRule(self.coins>=n,'金币不足，去仓库出售收成');self.coins-=n;};
+    const pay=(n:number)=>{
+        requireRule(a.cost===n,'价格已更新，请重新确认');
+        requireRule(self.coins>=n,'金币不足，去仓库出售收成');
+        self.coins-=n;
+    };
     if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
     switch(a.type){
         case 'takeMeal':case 'serveMeal':return mealAction(f,a,now);
@@ -224,40 +257,39 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
             requireRule(dayOf(now)>self.day,'今天的礼包已领过');self.day=dayOf(now);
             self.seeds[0]+=3;self.bags++;self.coins+=8;return note(self,'领取萝卜种子 ×3、肥料 ×1、金币 +8');
         case 'dog':
-            requireRule(f.dogUntil<=now,'奶狗正在看家');pay(30);f.dogUntil=now+3600000;
+            requireRule(f.dogUntil<=now,'奶狗正在看家');pay(DOG_COST);f.dogUntil=now+DOG_DURATION;
             return note(f,'奶狗看家 1 小时，邻居仍可帮忙');
         case 'bag':
-            pay(5);f.bags++;return '肥料 +1';
-        case 'expand':
-            requireRule(f.plots.length<9,'土地已全部开垦');
-            requireRule(f.level>=f.plots.length-4,'升到 '+(f.plots.length-4)+' 级再开地');
-            pay(areaCost(f.plots.length));f.plots.push(null);return note(f,'新开一块田！');
+            pay(BAG_COST);f.bags++;return '肥料 +1';
+        case 'expand':{
+            const n=f.plots.length;
+            requireRule(n<MAX_FIELDS,'土地已全部开垦');
+            requireRule(f.level>=areaLevel(n),'升到 '+areaLevel(n)+' 级再开地');
+            requireRule(slot===n,'地块已更新，请重新选择');
+            pay(areaCost(n));f.plots.push(null);return note(f,'新开一块田！');
+        }
         case 'order':case 'picnic':return deliver(f,a);
-        case 'sellExtra':{
-            requireRule(a.slot===undefined||a.slot===dayOf(now),'已换日，请核对预留后再卖');
-            const keep=reservedStock(f,now),amount=extraValue(f,now);
-            requireRule(amount>0,'已为各项订单留货，暂无多余收成');
-            for(let k=0;k<keep.length;k++)f.stock[k]=Math.min(keep[k],f.stock[k]);
-            f.coins+=amount;
-            return note(f,'出售多余收成，金币 +'+amount);
-        }
-        case 'sellAll':{
-            const amount=f.stock.reduce((sum,n,k)=>sum+n*CROPS[k].sell,0);
-            requireRule(amount>0,'仓库还没有收成');f.coins+=amount;f.stock.fill(0);
-            return note(f,'出售全部收成，金币 +'+amount);
-        }
-        case 'sell':case 'buy':case 'plant':
+        case 'sell':case 'sellAll':case 'sellExtra':return sell(f,a,now);
+        case 'buy':case 'buyPlant':case 'plant':
             requireRule(Number.isInteger(i)&&c,'请选择种子');
-            if(a.type==='sell'){
-                requireRule(f.stock[i]>0,'仓库里没有'+c.name);
-                const total=f.stock[i]*c.sell;f.coins+=total;f.stock[i]=0;
-                return note(f,'出售'+c.name+'，金币 +'+total);
-            }
             requireRule(f.level>=c.level,'农场 '+c.level+' 级解锁');
-            if(a.type==='buy'){pay(c.cost);f.seeds[i]++;return c.name+'种子 +1';}
+            if(a.type==='buy'){
+                const qty=a.qty;
+                requireRule(qty!==undefined&&Number.isInteger(qty)&&qty>=1&&qty<=MAX_SEED_BUY,'请选择有效购买数量');
+                requireRule(Number.isSafeInteger(f.seeds[i]+qty),'种子数量超出上限');
+                if(a.forSow)requireRule(qty===f.plots.filter(p=>p===null).length-f.seeds[i],'空地或库存已更新，请重新确认');
+                pay(c.cost*qty);f.seeds[i]+=qty;
+                return c.name+'种子 +'+qty;
+            }
             requireRule(Number.isInteger(slot)&&slot>=0&&slot<f.plots.length&&!p,'请选择空地');
-            if(f.seeds[i]>0)f.seeds[i]--;
-            else pay(c.cost);
+            if(a.type==='buyPlant'){
+                requireRule(a.qty===undefined||a.qty===1,'补种只能买一颗');
+                requireRule(f.seeds[i]===0,'已有种子，请直接播种');
+                pay(c.cost);
+            }else{
+                requireRule(f.seeds[i]>0,c.name+'种子用完了，请先补货');
+                f.seeds[i]--;
+            }
             f.plots[slot]=cropAt(f,i,now,slot);
             return '种下'+c.name+'，点地块可以照料';
     }
@@ -284,7 +316,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
         p.end=Math.max(now,p.end-crop.time*150);msg='浇水';
     }else if(a.type==='feed'){
         requireRule(!p.fed,'这茬施过肥了');requireRule(f.bags>0,'去商店补充肥料');
-        f.bags--;p.fed=true;p.end=Math.max(now,p.end-crop.time*500);msg='施肥';
+        f.bags--;p.end-=feedAdvance(p,now);p.fed=true;msg='施肥';
     }else{
         requireRule((a.type==='weed'||a.type==='bug')&&a.type===p.trouble,'无需处理');
         msg=p.trouble==='bug'?'除虫':'除草';p.trouble='';p.cared=true;

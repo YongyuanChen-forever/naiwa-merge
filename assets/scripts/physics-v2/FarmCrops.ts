@@ -196,14 +196,15 @@ function runner(b:Brush,side:number){
 }
 
 // Back to front, with a little perspective and a different bend on each stem.
-const rows=[[0,14,.79,.05],[-25,1,.97,-.075],[24,-1,1,.06],[1,-14,1.1,-.04]] as const;
+const rows=[[-18,5,.92,-.09],[16,7,.97,.09],[0,-11,1.12,-.05]] as const;
 export function cropCluster(g:Graphics,x:number,y:number,p:Plant,now:number):void {
     const ripe=now>=p.end;
     const progress=Math.max(0,(now-p.start)/Math.max(1,p.end-p.start));
     const young=progress<.27;
     const growth=ripe?1:young?.72+progress:.79+progress*.21;
     for(const [dx,dy,scale,lean] of rows){
-        const b=new Brush(g,x+dx,y+dy,scale*growth,lean);
+        if(!ripe&&dx!==0)continue;
+        const b=new Brush(g,x+dx,y+(ripe?dy:-13),scale*growth*(ripe?1:1.42),lean);
         const radius=ripe?14:young?9:12;
         b.oval('#502316',1.5,-.5,radius,4,86);
         b.oval('#4B1B11',.5,0,radius*.64,2.2,120);

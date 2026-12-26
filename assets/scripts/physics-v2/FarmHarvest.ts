@@ -92,9 +92,9 @@ export class FarmHarvest {
             flying=true;
             if(t<0)continue;
             if(!n.active){
-                const {x,y,zoom}=this.lens;
-                f.x=Math.max(-170,Math.min(170,x+FIELDS[i][0]*zoom));
-                f.y=Math.min(205,y+(FIELDS[i][1]+44)*zoom);
+                const {x,y}=this.lens.center(i);
+                f.x=Math.max(-170,Math.min(170,x));
+                f.y=Math.min(205,y+44*this.lens.zoom);
                 f.side=f.x<0||(!f.x&&i===4)?-1:1;
                 n.active=true;
             }

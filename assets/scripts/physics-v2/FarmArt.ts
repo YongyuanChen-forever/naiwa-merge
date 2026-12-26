@@ -25,13 +25,17 @@ function shape(g:Graphics,c:string,...p:number[]){
 export function produce(g:Graphics,x:number,y:number,i:number,s:number){
     cropIcon(g,x,y,i,44*s);
 }
+// Soft trapezoids share their receding edges with FarmLens.at. Stack the
+// contact shadow, cut face, lip and ridges rather than scaling a flat tile.
 function mound(g:Graphics,y:number,r:number,c:string,alpha=255){
-    const h=r*.595;
+    const h=r*.59;
     g.fillColor=paint(c,alpha);
-    g.moveTo(-6,y+h-1);g.quadraticCurveTo(0,y+h+2,6,y+h-1);
-    g.lineTo(r-3,y+4);g.quadraticCurveTo(r+3,y,r-3,y-4);
-    g.lineTo(6,y-h+1);g.quadraticCurveTo(0,y-h-2,-6,y-h+1);
-    g.lineTo(3-r,y-4);g.quadraticCurveTo(-3-r,y,3-r,y+4);g.close();g.fill();
+    g.moveTo(-r+13,y+h);g.lineTo(r-13,y+h);
+    g.quadraticCurveTo(r-4,y+h,r-3,y+h-9);
+    g.lineTo(r+1,y-h+11);g.quadraticCurveTo(r+2,y-h,r-11,y-h);
+    g.lineTo(11-r,y-h);g.quadraticCurveTo(-r-2,y-h,1-r,y-h+11);
+    g.lineTo(4-r,y+h-10);g.quadraticCurveTo(5-r,y+h,13-r,y+h);
+    g.close();g.fill();
 }
 function lock(g:Graphics,x:number,y:number){
     dot(g,x,y+4,6.5,brown);dot(g,x,y+4,4,'#ADCA52');
@@ -58,49 +62,74 @@ function marker(g:Graphics,x:number,y:number,id:string){
         line(g,x-5,y,x+5,y,3,'#6A5639');
     }
 }
-export function plot(g:Graphics,i:number,p:Plant|null|undefined,now:number,selected:boolean,unavailable:boolean){
-    const locked=p===undefined,wet=!!p?.wet;
-    mound(g,-8,59,'#54661D',120);
-    if(selected)mound(g,-1,62,'#FFEF71');
-    mound(g,-5,57,locked?'#70852E':wet?'#48251C':'#703617');
-    mound(g,-2,57,locked?'#869F2C':wet?'#5C301F':'#985029');
-    mound(g,0,57,selected?'#FFF9AA':locked?'#E7F78E':wet?'#BB8353':'#F4BD72');
-    mound(g,0,54,locked?'#ADCA52':wet?'#743923':'#AF602D');
-    if(locked){
-        for(let k=0;k<10;k++){
-            const x=((k+3)*19+i*11)%69-34,y=Math.sin(i*4+k*7)*(21-Math.abs(x)*.39);
-            sprout(g,x,y,4,4,'#789D2A');sprout(g,x,y,-3,6,'#D5E674');
-            if(k%4===0)dot(g,x,y+4,2,milk);
+export function plot(g:Graphics,i:number,p:Plant|null|undefined,now:number,selected:boolean,unavailable:boolean,next:boolean,available:boolean){
+    const wet=!!p?.wet,phase=i*2.137;
+    const tuft=(x:number,y:number)=>{
+        sprout(g,x,y,-5,6,'#719F2E');sprout(g,x,y,1,8,'#FFEB80');sprout(g,x,y,6,5,'#9ECE35');
+    };
+    if(p===undefined){
+        // Leave the unused meadow continuous. Only the next deed has a sign.
+        for(const d of [-1,1]){
+            const x=34*d,y=Math.sin(phase+d)*12;
+            oval(g,x+2,y-3,6,2,'#50732A',104);
+            fillBox(g,x,y,5,10,1,'#976131');oval(g,x,y+5,3,1.7,'#FFE8AD');
+            tuft(x-5,y-5);
         }
-        lock(g,0,2);return;
+        if(!next){
+            for(let j=0;j<4;j++){
+                const x=23*Math.sin(phase+j*9),y=16*Math.sin(i+j*2.3);
+                tuft(x,y);if(j===1)dot(g,x+3,y+5,2.8,milk);
+            }
+            return;
+        }
+        mound(g,-5,41,'#809232',130);mound(g,-1,41,'#F3D899');mound(g,0,39,'#A6C94A');
+        for(const d of [-1,1])for(let j=0;j<3;j++)tuft(d*(18+j*5),-16+j*11);
+        fillBox(g,0,-8,7,24,2,'#974D20');fillBox(g,0,4,38,29,6,'#814621');
+        fillBox(g,0,6,36,26,5,'#FFDF88');if(available){
+            dot(g,0,6,11,'#36844F');line(g,-7,6,7,6,3,milk);line(g,0,-1,0,13,3,milk);
+        }else lock(g,0,6);
+        return;
     }
-    // Rounded, broken ridges of turned earth, with fixed clumps per tile so nothing flickers.
-    for(let row=-2;row<=2;row++){
-        const x=row*9.1,y=5.45*row;
-        const phase=(i*7+row*4)*.61;
-        for(let k=-4;k<=4;k++){
-            const a=phase+k*2.63,dx=k*4.84,dy=-dx*.59+Math.sin(a)*.8;
-            const r=5.3+.64*Math.sin(a*2);
-            oval(g,x+dx,y+dy-1.5,r+1,4.7,wet?'#572818':'#90431F');
+    mound(g,-10,43,'#4C661C',120);
+    if(selected)mound(g,-3,45,'#FFFACC');
+    mound(g,-8,42,selected?'#FFB617':wet?'#41251A':'#713613');
+    mound(g,-5,42,wet?'#5D321E':'#A85626');
+    for(let k=0;k<7;k++){
+        const x=k*10-30;
+        oval(g,x,-26,4,2+Math.sin(phase+k),wet?'#4A2A1A':'#82431A');
+    }
+    mound(g,0,42,selected?'#FFFF91':wet?'#9C6437':'#EB9B51');
+    mound(g,0,40,wet?'#643820':'#A55125');
+    for(let j=0;j<4;j++){
+        const y=16-j*11,w=31+j*1.3,h=4.7+Math.sin(phase+j)*.7;
+        const tilt=Math.sin(phase*7+j)*1.1;
+        for(const k of [-1,1]){
+            g.fillColor=paint(k===1?(wet?'#814829':'#BF6D34'):(wet?'#4D261B':'#89431F'));
+            const t=y+k*1.3;
+            g.moveTo(-w,t-h);g.quadraticCurveTo(-w-7,t,-w,t+h);
+            g.quadraticCurveTo(0,t+h+tilt,w,t+h-.3);
+            g.quadraticCurveTo(w+6,t,w,t-h);g.quadraticCurveTo(-4,t-h+tilt,-w,t-h);g.fill();
         }
-        for(let k=-4;k<=4;k++){
-            const a=phase+k*2.63,dx=k*4.84,dy=-dx*.59+Math.sin(a)*.8;
-            const r=5.3+.64*Math.sin(a*2);
-            oval(g,x+dx,y+dy+.8,r,4.55,wet?'#82432D':'#C97136');
+        for(let a=0;a<6;a++){
+            const t=phase*3+a*5.6+j*9.7,x=-29+a*11+Math.cos(t)*3,v=y+Math.sin(3*t)*2,r=2.5+1.1*Math.cos(2*t);
+            oval(g,x+1,v-1,r+1,r*.64,wet?'#5E311B':'#9F4E22');
+            oval(g,x,v+1,r,r*.67,wet?'#955C38':'#DF8746');
+            if(a%3===1)oval(g,x-1,v+1.6,r*.72,.74,wet?'#C78F61':'#FFC774');
         }
-        for(let k=0;k<6;k++){
-            const a=k*13.137+phase,dx=k*7-18+Math.cos(a)*2.6,dy=-.59*dx+Math.sin(a*5)*1.85;
-            const r=1.7+.92*Math.cos(a*12.4);
-            oval(g,x+dx,y+dy,r,r*.71,wet?'#60321B':'#A9582D');
-            oval(g,x+dx-.5,y+dy+.94,r*.95,r*.59,wet?'#AF6640':'#F8A95F');
+        if(wet){
+            const wx=23*Math.sin(phase+j*4);
+            oval(g,wx,y-3,7,2,'#443129');oval(g,wx-1,y-2,5.5,1.3,'#659296');oval(g,wx-2,y-1.7,2.6,.8,'#CDFBFA');
         }
     }
+    tuft(-38,-24);tuft(36,-26);
+    if(i%3===1){dot(g,39,-21,3,milk);dot(g,39,-21,1.3,'#F4A12B');}
     if(!p)return;
     cropCluster(g,0,0,p,now);
-    if(now>=p.end)marker(g,0,-21,unavailable?'taken':'ready');
-    else if(p.trouble||!p.wet){
-        if(!p.wet)marker(g,p.trouble?-11:0,-18,'water');
-        if(p.trouble)marker(g,p.wet?0:11,-18,p.trouble);
+    if(p.fed)for(let k=0;k<3;k++)dot(g,-25+k*4,-16+2*(k%2),2,'#FFE790');
+    if(now>=p.end)marker(g,29,-15,unavailable?'taken':'ready');
+    else{
+        if(!p.wet)marker(g,26,p.trouble?-13:5,'water');
+        if(p.trouble)marker(g,26,11,p.trouble);
     }
 }
 export function coin(g:Graphics,x:number,y:number){

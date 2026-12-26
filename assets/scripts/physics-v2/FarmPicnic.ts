@@ -1,3 +1,4 @@
+import {BED} from './FarmLens';
 import {Graphics,Node,Label,Sprite,SpriteFrame,UITransform,isValid} from 'cc';
 import {picnicTexture} from './FarmAssets';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
@@ -122,7 +123,7 @@ export class FarmPicnic {
         this.bank=uiNode(world,'RiverPicnic');
         this.worldDecor=new FarmDecor(this.bank,false);
         this.small=new Group(this.bank,theme);
-        this.small.root.setScale(.47,.47,1);this.small.root.setPosition(-54,-172);
+        this.small.root.setScale(.47,.47,1);this.small.root.setPosition(-54,BED.picnicY);
         this.basketNode=uiNode(this.bank,'Invite');
         this.basketNode.setPosition(-45,120);this.basketNode.addComponent(Graphics);
         const overlay=this.overlay=uiNode(parent,'PicnicAlbum');overlay.active=false;

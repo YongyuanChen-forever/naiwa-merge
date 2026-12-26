@@ -1,6 +1,6 @@
 # 合成奶家军 1.1.8
 
-本仓库根目录是 1.1.8 微信上传包对应的 Cocos Creator 3.8.8 工程。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
+本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前开发版已重构奶家农场，版本字段仍是 1.1.8。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
 
 ~~~powershell
 git clone https://github.com/YongyuanChen-forever/naiwa-merge.git naiwa-1.1.8
@@ -21,3 +21,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 - development/naiwa-1.1.8 保存当次源码清单的开发原件，内含尚未开启的农场服务、测试及旧的分阶段打包辅助脚本。旧 stage 和截图脚本依赖历次预览目录，不作为本仓库构建入口。其余 development 子目录仅提供旧存档测试夹具。
 - Node 24 下执行 node tools/test-source.cjs 可验证当次开发源码。台球控制测试可用环境变量 TYPESCRIPT_MODULE 指向已安装的 TypeScript。测试使用临时数据，联机测试使用本地回环。
 - 版本清单位于 version-1.1.8.json，仅含相对路径与 SHA-256。未包含本机缓存、登录凭据、上传二维码、玩家存档及已编译包。
+
+## 奶家农场开发版
+
+在地图进入「奶家农场」。点空地从种袋选种，库存不足时单独确认花费。种子店只购买，批量补种先补差额，再由玩家点全田播种。仓库优先出售订单、野餐和今日餐单预留之外的存量。
+
+旧档沿用原来的存储键和前九格编号，六格起步，最高扩至十六格。**开到第十格后旧版客户端无法读取该存档**。回退测试使用独立数据或升级前的备份。保留 development 和 version-1.1.8.json 对应的原始快照。
+
+以下命令在工程根目录、Node 24 环境执行。第一条保留历史测试，新农场规则与存档以第二条为准。构建请用未占用的输出名。
+
+~~~powershell
+node tools/test-source.cjs
+node --test tools/test-farm-current.cjs
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target web-mobile -OutputName farm-web
+node tools/test-farm-touch.cjs build/farm-web
+~~~
+
+触摸测试需要 V2_PLAYWRIGHT 指向本机 Playwright 模块，V2_CHROME 指向 Chrome 可执行文件。脚本在临时浏览器上下文中实际触摸 Web 构建，另用模拟胶囊和安全区尺寸核对可操作范围。微信开发者工具和真机结果单独记录。微信构建沿用上方命令，村庄背景与野餐场景均从 naiwa-orchard 分包加载并在打包期间检查。

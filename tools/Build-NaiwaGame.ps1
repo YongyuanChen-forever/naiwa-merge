@@ -203,6 +203,14 @@ if ($Target -eq 'wechatgame') {
   $roleBytes = ($roleFiles | Measure-Object -Property Length -Sum).Sum
   $orchardFolder = Join-Path $out 'subpackages\naiwa-orchard'
   if (@($game.subPackages | Where-Object { $_.name -eq 'naiwa-orchard' -and $_.root.TrimEnd('/') -eq 'subpackages/naiwa-orchard' }).Count -ne 1) { throw 'Farm audio bundle missing.' }
+  # The village and photo backdrops are loaded by the same farm-only bundle.
+  $farmImages = @(Get-ChildItem -LiteralPath $orchardFolder -Recurse -File -Filter '*.jpg')
+  foreach ($image in @('milk-valley.jpg', 'picnic-grove.jpg')) {
+    $hash = (Get-FileHash -LiteralPath (Join-Path $root ('assets\naiwa-orchard\' + $image)) -Algorithm SHA256).Hash
+    if (@($farmImages | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ceq $hash }).Count -ne 1) {
+      throw "Missing or duplicate $image in farm subpackage."
+    }
+  }
   $orchardBytes = (Get-ChildItem -LiteralPath $orchardFolder -Recurse -File | Measure-Object -Property Length -Sum).Sum
   if ($orchardBytes -gt 4000000 -or $roleBytes -gt 4000000) { throw 'Subpackage exceeds 4 MB.' }
   $mainFiles = @(Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { !$_.FullName.StartsWith($roleFolder + '\') -and !$_.FullName.StartsWith($orchardFolder + '\') })

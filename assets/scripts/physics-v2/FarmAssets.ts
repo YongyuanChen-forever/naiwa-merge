@@ -13,8 +13,11 @@ export function orchard(){
     return loading;
 }
 export function picnicTexture(receive:(texture:Texture2D|null)=>void){
+    orchardTexture('picnic-grove',receive);
+}
+export function orchardTexture(asset:'milk-valley'|'picnic-grove',receive:(texture:Texture2D|null)=>void){
     void orchard().then(b=>{
         if(!b){receive(null);return;}
-        b.load('picnic-grove/texture',Texture2D,(e,t)=>receive(e?null:t));
+        b.load(asset+'/texture',Texture2D,(e,t)=>receive(e?null:t));
     });
 }

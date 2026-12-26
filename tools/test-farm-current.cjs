@@ -1,0 +1,520 @@
+'use strict';
+// Node 24. Exercise current game sources with the actual store and an in-memory port.
+// Only the downgrade tests instantiate a historical reader.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { registerHooks } = require('node:module');
+const { resolve } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const src = resolve(__dirname, '../assets/scripts/physics-v2');
+const store = resolve(src, '../../vendor/wechat-minigame-kit/src/store.js');
+const legacy = resolve(__dirname, '../development/naiwa-1.1.8/FarmBook.ts');
+registerHooks({resolve(id, context, next) {
+    if (id === './FarmCore' || id === './FarmBook')
+        return { shortCircuit: true, url: new URL(id + '.ts', context.parentURL).href };
+    if (id === '../../vendor/wechat-minigame-kit/src/store.js')
+        return { shortCircuit: true, url: pathToFileURL(store).href };
+    return next(id, context);
+}});
+function current(name) {
+    const file = require.resolve(resolve(src, name + '.ts'));
+    const loaded = require(file);
+    console.log('Current farm source:', file);
+    return loaded;
+}
+const { act, makeFarm, CROPS, MAX_FIELDS, INITIAL_FIELDS, MAX_SEED_BUY, DOG_COST, DOG_DURATION, BAG_COST,
+    areaLevel, areaCost, feedAdvance, order, reservedStock, extraValue, saleQuote, dailyMenu, dayOf, yieldOf } = current('FarmCore');
+const { FarmBook, validFarm, teaOf } = current('FarmBook');
+const { FARM_ORIGIN } = current('FarmOnline');
+console.log('Save store:', store);
+
+const T = Date.UTC(2026, 0, 1, 12), midnight = Date.UTC(2026, 0, 1, 16);
+const seed = (slot, crop = 0) => ({ type: 'plant', slot, crop });
+const buy = (qty, crop = 0) => ({ type: 'buy', qty, crop, cost: CROPS[crop].cost * qty });
+const buyPlant = { type: 'buyPlant', slot: 0, crop: 0, cost: 3 };
+const expand = slot => ({ type: 'expand', slot, cost: areaCost(slot) });
+const sale = (f, type, crop) => ({ type, crop, slot: dayOf(T), quote: saleQuote(f, T) });
+function denied(f, a, reason, now = T, target) {
+    const before = structuredClone([f, target]);
+    assert.throws(() => act(f, a, now, target), reason);
+    assert.deepEqual([f, target], before);
+}
+function port(raw) {
+    return {
+        raw, fault: '', writes: 0,
+        read(key) { assert.equal(key, 'naiwa.garden.local:save'); return this.raw; },
+        write(key, text) {
+            assert.equal(key, 'naiwa.garden.local:save');
+            this.writes++;
+            if (this.fault === 'reject') return false;
+            this.raw = text;
+            if (this.fault === 'uncertain') throw Error('acknowledgment lost');
+            return true;
+        },
+    };
+}
+function fixture(edit) {
+    const data = new FarmBook(port(), T).data;
+    edit(data.self);
+    return port(JSON.stringify({ formatVersion: 1, namespace: 'naiwa.garden.local', schemaVersion: 1,
+        revision: 7, appliedKeys: [], data }));
+}
+
+test('stock-only planting cannot spend the wallet when two empty plots are tapped', () => {
+    const p = fixture(f => { f.seeds[0] = 1; });
+    const b = new FarmBook(p, T);
+    b.play(seed(0), T);
+    const once = b.data;
+    assert.match(b.play(seed(1), T), /补货/);
+    assert.equal(b.data, once);
+    assert.deepEqual([once.self.seeds[0], once.self.coins, once.self.plots[0].crop, once.self.plots[1], p.writes],
+        [0, 40, 0, null, 1]);
+});
+
+test('zero-stock radish costs exactly 3 only on an explicit confirmed purchase and planting', () => {
+    const p = fixture(f => { f.seeds[0] = 0; f.coins = 3; });
+    const b = new FarmBook(p, T), before = p.raw;
+    assert.match(b.play(seed(0), T), /补货/);
+    assert.equal(p.raw, before);
+    assert.equal(p.writes, 0);
+    b.play(buyPlant, T);
+    assert.match(b.play(buyPlant, T), /空地/);
+    assert.match(b.play({ ...buyPlant, slot: 1 }, T), /金币不足/);
+    const f = new FarmBook(p, T).data.self;
+    assert.deepEqual([p.writes, f.seeds[0], f.coins, f.plots[0].crop, f.plots[1]], [1, 0, 0, 0, null]);
+});
+
+test('stale, locked, malformed or unaffordable purchase-and-plant intents never spend', () => {
+    const f = makeFarm(T);
+    denied(f, buyPlant, /已有种子/);
+    f.seeds[0] = 0;
+    for (const slot of [-1, 0.5, 6, '0', undefined]) denied(f, { ...buyPlant, slot }, /空地/);
+    for (const crop of [-1, 1.5, 6, '0', null]) denied(f, { ...buyPlant, crop }, /种子/);
+    for (const cost of [-1, 2, 4, '3', undefined]) denied(f, { ...buyPlant, cost }, /价格/);
+    denied(f, { ...buyPlant, qty: 2 }, /一颗/);
+    denied(f, { ...buyPlant, crop: 2, cost: 11 }, /解锁/);
+    denied(f, buy(1, 2), /解锁/);
+    f.coins = 2;
+    denied(f, buyPlant, /金币不足/);
+});
+
+test('seed purchases validate quantity and total once and do not plant', () => {
+    const f = makeFarm(T);
+    for (const qty of [undefined, null, 0, -1, 1.5, '1', true, NaN, Infinity, MAX_SEED_BUY + 1])
+        denied(f, { ...buy(1), qty }, /数量/);
+    for (const cost of [undefined, -1, 3, '21', 22]) denied(f, { ...buy(7), cost }, /价格/);
+    denied(f, buy(14), /金币不足/);
+    f.coins = MAX_SEED_BUY * 3;
+    act(f, buy(MAX_SEED_BUY), T);
+    assert.deepEqual([f.coins, f.seeds[0]], [0, MAX_SEED_BUY + 6]);
+    const p = port(), b = new FarmBook(p, T);
+    b.play(buy(5, 1), T);
+    assert.deepEqual([p.writes, b.data.self.seeds[1], b.data.self.coins], [1, 8, 10]);
+    assert.ok(b.data.self.plots.every(v => v === null));
+});
+
+test('all seven plots require full stock, restocking never starts sowing', () => {
+    const f = makeFarm(T);
+    f.level = 2;
+    f.coins = 76;
+    act(f, expand(6), T);
+    const sow = { type: 'sow', crop: 0 };
+    denied(f, sow, /批量播种/);
+    denied(f, { ...buy(7), forSow: true }, /已更新/);
+    assert.deepEqual([f.seeds[0], f.coins], [6, 21]);
+    f.seeds[0] = 0;
+    const restock = { ...buy(7), forSow: true };
+    act(f, restock, T);
+    denied(f, restock, /已更新/);
+    assert.deepEqual([f.seeds[0], f.coins], [7, 0]);
+    assert.ok(f.plots.every(v => v === null));
+    act(f, sow, T);
+    assert.ok(f.plots.every(p => p?.crop === 0));
+    assert.deepEqual([f.seeds[0], f.coins], [0, 0]);
+});
+
+test('insects and weeds can be cleared before or after watering without losing the other option', () => {
+    const f = makeFarm(T);
+    for (const [slot, trouble, sequence] of [[1, 'bug', ['water', 'bug']], [2, 'weed', ['weed', 'water']]]) {
+        act(f, seed(slot), T);
+        const p = f.plots[slot];
+        assert.deepEqual([p.trouble, p.wet, yieldOf(p)], [trouble, false, 3]);
+        act(f, { type: sequence[0], slot }, T);
+        assert.equal(p.trouble, slot === 1 ? 'bug' : '');
+        assert.equal(p.wet, slot === 1);
+        act(f, { type: sequence[1], slot }, T);
+        assert.deepEqual([p.trouble, p.wet, p.cared, p.end, yieldOf(p)], ['', true, true, T + 25500, 6]);
+        denied(f, { type: 'water', slot }, /浇过/);
+        denied(f, { type: trouble, slot }, /无需/);
+    }
+});
+
+test('fertilizer preview is pure and capped at remaining time, one bag per planting', () => {
+    const f = makeFarm(T), feed = { type: 'feed', slot: 0 };
+    act(f, seed(0), T);
+    const p = f.plots[0], before = structuredClone(f);
+    assert.equal(feedAdvance(p, T), 15000);
+    assert.equal(feedAdvance(p, T + 29000), 1000);
+    assert.equal(feedAdvance(p, p.end), 0);
+    assert.deepEqual(f, before);
+    f.bags = 0;
+    denied(f, feed, /补充肥料/);
+    act(f, { type: 'bag', cost: BAG_COST }, T);
+    assert.deepEqual([f.coins, f.bags], [35, 1]);
+    act(f, feed, T);
+    assert.deepEqual([f.bags, p.end, p.fed, feedAdvance(p, T)], [0, T + 15000, true, 0]);
+    f.bags = 1;
+    denied(f, feed, /施过/);
+    act(f, seed(1), T);
+    act(f, { ...feed, slot: 1 }, T + 29999);
+    assert.deepEqual([f.bags, f.plots[1].end], [0, T + 29999]);
+    denied(f, { ...feed, slot: 1 }, /成熟/, T + 29999);
+});
+
+test('local visitors may care for crops but cannot spend host resources or bypass guarding', () => {
+    assert.equal(FARM_ORIGIN, '');
+    const guest = makeFarm(T), f = makeFarm(T), dog = { type: 'dog', cost: DOG_COST };
+    act(f, seed(1), T);
+    for (const action of [buyPlant, buy(3), expand(6), dog, { type: 'bag', cost: BAG_COST }, { type: 'feed', slot: 1 },
+        sale(f, 'sellAll'), sale(f, 'sellExtra'), { type: 'sow', crop: 0 }, { type: 'reap' }, { type: 'irrigate' }])
+        denied(guest, action, /只能帮忙/, T, f);
+    denied(f, { ...dog, cost: 5 }, /价格/);
+    act(f, dog, T);
+    assert.deepEqual([DOG_DURATION, f.dogUntil, f.coins], [3600000, T + 3600000, 10]);
+    denied(f, dog, /正在看家/);
+    act(guest, { type: 'water', slot: 1 }, T, f);
+    act(guest, { type: 'bug', slot: 1 }, T, f);
+    denied(guest, { type: 'steal', slot: 1 }, /守护/, T + DOG_DURATION - 1, f);
+    act(guest, { type: 'steal', slot: 1 }, T + DOG_DURATION, f);
+    assert.deepEqual([guest.stock[0], f.plots[1].taken.length], [1, 1]);
+});
+
+function cornOrder() {
+    const f = makeFarm(T);
+    f.level = 2;
+    f.orders = 2;
+    f.picnic = 3;
+    f.ticket = order(f);
+    f.stock[2] = 29;
+    assert.ok(validFarm(f));
+    return f;
+}
+test('29 corn with 5 reserved sell 24 at 7 coins, preserving the order and other crop groups', () => {
+    const f = cornOrder();
+    assert.deepEqual(reservedStock(f, T), [0, 0, 5, 0, 0, 0]);
+    assert.equal(extraValue(f, T), 168);
+    f.stock[1] = 4;
+    const corn = sale(f, 'sellExtra', 2);
+    act(f, corn, T);
+    assert.deepEqual([f.stock[2], f.stock[1], f.coins], [5, 4, 208]);
+    denied(f, corn, /核价/);
+    denied(f, sale(f, 'sellExtra', 2), /多余/);
+    act(f, sale(f, 'sellExtra'), T);
+    assert.deepEqual([f.stock[2], f.stock[1], f.coins], [5, 0, 224]);
+    act(f, { type: 'order', slot: 2 }, T);
+    assert.equal(f.stock[2], 0);
+});
+
+test('sale confirmation is invalidated on changed quantity, reservations, order, or local date', () => {
+    for (const [type, crop] of [['sell', 2], ['sellExtra', 2], ['sellExtra'], ['sellAll']]) {
+        const f = cornOrder(), initial = sale(f, type, crop);
+        denied(f, { ...initial, quote: undefined }, /核价/);
+        denied(f, initial, /换日/, midnight);
+        denied(f, { ...initial, slot: undefined }, /核价/, midnight);
+        f.stock[2]++;
+        denied(f, initial, /核价/);
+        f.stock[2]--;
+        f.orders++;
+        f.ticket = order(f);
+        denied(f, initial, /核价/);
+        const second = sale(f, type, crop);
+        act(f, { type: 'takeMeal', slot: dayOf(T), crop: dailyMenu(f, T).choices[1].id }, T);
+        denied(f, second, /核价/);
+        const third = sale(f, type, crop);
+        f.picnic = 2;
+        denied(f, third, /核价/);
+    }
+});
+
+test('different confirmed sales respect the scope shown, even with reserved picnic and meal ingredients', () => {
+    const f = cornOrder();
+    f.picnic = 2;
+    f.stock.fill(10);
+    act(f, { type: 'takeMeal', slot: dayOf(T), crop: dailyMenu(f, T).choices[1].id }, T);
+    assert.deepEqual(reservedStock(f, T), [3, 2, 11, 0, 0, 0]);
+    const before = f.coins, value = extraValue(f, T);
+    act(f, sale(f, 'sellExtra'), T);
+    assert.deepEqual(f.stock, [3, 2, 10, 0, 0, 0]);
+    assert.equal(f.coins, before + value);
+    act(f, sale(f, 'sell', 2), T);
+    assert.deepEqual(f.stock, [3, 2, 0, 0, 0, 0]);
+    assert.equal(f.coins, before + value + 70);
+    act(f, sale(f, 'sellAll'), T);
+    assert.equal(f.coins, before + value + 84);
+    assert.ok(f.stock.every(n => n === 0));
+});
+
+test('six starter plots expand to sixteen with the original level and cost curves, never a seventeenth', () => {
+    const f = makeFarm(T);
+    assert.deepEqual([f.plots.length, INITIAL_FIELDS, MAX_FIELDS], [6, 6, 16]);
+    assert.equal(validFarm({ ...f, plots: Array(5).fill(null) }), false);
+    for (const [idx, cost] of [55, 110, 165, 220, 275, 330, 385, 440, 495, 550].entries()) {
+        const n = f.plots.length, action = expand(n);
+        assert.deepEqual([areaLevel(n), areaCost(n)], [idx + 2, cost]);
+        denied(f, action, /升到/);
+        f.level++;
+        f.coins = cost - 1;
+        denied(f, action, /金币不足/);
+        f.coins++;
+        denied(f, { ...action, slot: n - 1 }, /更新/);
+        denied(f, { ...action, cost: cost - 1 }, /价格/);
+        act(f, action, T);
+        assert.deepEqual([f.plots.length, f.coins, f.plots[n]], [n + 1, 0, null]);
+        assert.ok(validFarm(f));
+    }
+    f.level = 50;
+    f.coins = 9999;
+    denied(f, expand(16), /全部开垦/);
+    assert.equal(validFarm({ ...f, plots: Array(17).fill(null) }), false);
+    f.seeds[0] = 16;
+    act(f, { type: 'sow', crop: 0 }, T);
+    act(f, { type: 'irrigate' }, T);
+    for (const [slot, p] of f.plots.entries()) {
+        assert.ok(p.wet);
+        if (p.trouble) act(f, { type: p.trouble, slot }, T);
+    }
+    act(f, { type: 'reap' }, T + 25500);
+    // Six naturally clear plots yield 5 each and ten treated plots yield 6.
+    assert.deepEqual([f.picked, f.stock[0]], [16, 90]);
+    assert.ok(f.plots.every(p => p === null));
+});
+
+function previousSave(n) {
+    const { FarmBook: Previous } = require(legacy);
+    const p = fixture(f => { f.level = 11; f.coins = 5000; });
+    const b = new Previous(p, T);
+    while (b.data.self.plots.length < n) {
+        const before = b.data.self.plots.length;
+        b.play({ type: 'expand' }, T);
+        assert.equal(b.data.self.plots.length, before + 1);
+    }
+    for (let i = 0; i < n; i++) b.play(seed(i, i >= 6 ? 1 : 0), T + i);
+    b.play({ type: 'water', slot: 0 }, T + n);
+    b.play({ type: 'feed', slot: 1 }, T + n);
+    b.play({ type: 'weed', slot: 2 }, T + n);
+    assert.ok(b.data.self.plots.every(Boolean));
+    return { p, old: b, Previous };
+}
+
+for (const [initial, limit] of [[6, 10], [9, 16]]) {
+    test('read ' + initial + ' legacy slots in place, reopen and harvest slot ' + limit + ', block downgrade writes', () => {
+        console.log('Downgrade check only:', legacy);
+        const { p, old, Previous } = previousSave(initial), raw = p.raw;
+        const b = new FarmBook(p, T);
+        assert.equal(b.issue, undefined);
+        assert.deepEqual(b.data, old.data);
+        assert.equal(p.raw, raw);
+        for (let i = initial; i < limit; i++) {
+            b.play(expand(i), T + 20);
+            assert.equal(b.data.self.plots.length, i + 1);
+        }
+        assert.deepEqual(b.data.self.plots.slice(0, initial), old.data.self.plots);
+        b.play(buy(1), T + 21);
+        b.play(seed(limit - 1), T + 22);
+        const now = T + 30022, saved = p.raw;
+        const downgraded = new Previous(p, now);
+        assert.equal(downgraded.issue, 'invalid-save');
+        assert.match(downgraded.play({ type: 'daily' }, now), /恢复存档/);
+        downgraded.retry();
+        downgraded.refresh(T + 86400000);
+        old.play({ type: 'daily' }, now);
+        assert.equal(old.issue, 'conflict');
+        old.retry();
+        assert.equal(old.issue, 'invalid-save');
+        assert.equal(p.raw, saved);
+        const reopened = new FarmBook(p, now);
+        assert.deepEqual(reopened.data, b.data);
+        reopened.play({ type: 'harvest', slot: limit - 1 }, now);
+        const f = new FarmBook(p, now).data.self;
+        assert.deepEqual([f.plots.length, f.plots[limit - 1], f.picked], [limit, null, 1]);
+        assert.equal(f.stock[0], yieldOf(b.data.self.plots[limit - 1]));
+    });
+}
+
+test('invalid expanded saves and later schemas remain untouched, no reset or replacement', () => {
+    for (const [version, n, code] of [[1, 17, 'invalid-save'], [1, 5, 'invalid-save'], [2, 16, 'future-schema']]) {
+        const p = fixture(f => { f.plots = Array(n).fill(null); });
+        const raw = p.raw = JSON.stringify({ ...JSON.parse(p.raw), schemaVersion: version });
+        const b = new FarmBook(p, T);
+        assert.equal(b.issue, code);
+        b.play({ type: 'daily' }, T);
+        b.refresh(T + 86400000);
+        b.retry();
+        assert.deepEqual([p.raw, p.writes], [raw, 0]);
+    }
+});
+
+for (const fault of ['reject', 'uncertain']) {
+    test('retry after ' + fault + ' commits exactly one purchase without double debiting', () => {
+        const p = port(), b = new FarmBook(p, T);
+        p.fault = fault;
+        b.play(buy(7), T);
+        assert.equal(b.issue, 'save-failed');
+        assert.match(b.play(buy(7), T), /恢复存档/);
+        p.fault = '';
+        b.retry();
+        assert.equal(b.issue, undefined);
+        const f = new FarmBook(p, T).data.self;
+        assert.deepEqual([f.seeds[0], f.coins, JSON.parse(p.raw).revision], [13, 19, 1]);
+        assert.equal(p.writes, fault === 'uncertain' ? 1 : 2);
+    });
+}
+
+test('concurrent purchase conflicts require explicit reload, no overwrite or duplicate visitor awards', () => {
+    const p = port(), a = new FarmBook(p, T), b = new FarmBook(p, T);
+    a.play(buy(4), T);
+    b.play(buy(5), T);
+    assert.equal(b.issue, 'conflict');
+    assert.deepEqual(JSON.parse(p.raw).data, a.data);
+    b.retry();
+    assert.deepEqual(b.data, a.data);
+    b.play({ type: 'water', slot: 2 }, T, 1);
+    const saved = p.raw;
+    assert.equal(teaOf(b.data).mask, 2);
+    assert.match(b.play({ type: 'water', slot: 2 }, T, 1), /浇过/);
+    assert.equal(p.raw, saved);
+    assert.equal(new FarmBook(p, T).data.self.xp, 1);
+});
+
+const { FarmLens, FIELDS, BED, PAINT_ORDER } = current('FarmLens');
+
+test('all sixteen beds paint once, with the original 3 × 3 neighbors on both axes', () => {
+    assert.equal(FIELDS.length, MAX_FIELDS);
+    assert.deepEqual(PAINT_ORDER.slice().sort((a, b) => a - b), Array.from(FIELDS.keys()));
+    const rows = [...new Set(FIELDS.map(([, y]) => y))].sort((a, b) => b - a).map(y =>
+        Array.from(FIELDS.keys()).filter(i => FIELDS[i][1] === y).sort((i, j) => FIELDS[i][0] - FIELDS[j][0]));
+    assert.deepEqual(rows.map(row => row.length), [4, 4, 4, 4]);
+    // Before the expansion the two diagonal step directions were (-62,-38) and (+62,-38).
+    assert.deepEqual(rows.slice(0, 3).map(row => row.slice(0, 3)), [[0, 2, 5], [1, 4, 7], [3, 6, 8]]);
+    assert.deepEqual(PAINT_ORDER, rows.flat());
+});
+
+function drag(lens, x, y) {
+    lens.start({ x: 0, y: 0 });
+    lens.move({ x, y });
+    lens.clear();
+}
+function checkBeds(lens) {
+    const point = (i, dx = 0, dy = 0) => ({
+        x: lens.x + (FIELDS[i][0] + lens.inset + dx) * lens.zoom,
+        y: lens.y + (FIELDS[i][1] + dy) * lens.zoom,
+    });
+    const inside = [[0, 0], [0, BED.back - 1], [0, 1 - BED.front]];
+    const outside = [[0, BED.back + 1], [0, -BED.front - 1]];
+    for (const sign of [-1, 1]) {
+        inside.push([sign * (BED.half - 1), 0]);
+        outside.push([sign * (BED.half + 1), 0]);
+        for (const dy of [BED.back - 2, 2 - BED.front]) {
+            inside.push([sign * (BED.half - 12), dy]);
+            outside.push([sign * BED.half, dy]);
+        }
+    }
+    for (const i of FIELDS.keys()) {
+        const caption = 'slot ' + i + ' at ' + lens.zoom + '×, pan ' + lens.x + ',' + lens.y;
+        assert.deepEqual(lens.center(i), point(i), caption);
+        // Open beds and the single next deed are interactive. Later grass is silent.
+        for (const [x, y] of inside) assert.equal(lens.at(point(i, x, y)), i <= lens.count ? i : null, caption);
+        for (const [x, y] of outside) assert.equal(lens.at(point(i, x, y)), null, caption);
+    }
+    for (const [k, i] of PAINT_ORDER.entries()) {
+        const a = point(i);
+        const gaps = [];
+        if (k % 4 < 3) gaps.push(k + 1);
+        if (k < 12) gaps.push(k + 4);
+        if (k < 12 && k % 4 < 3) gaps.push(k + 5);
+        for (const j of gaps) {
+            const b = point(PAINT_ORDER[j]);
+            assert.equal(lens.at({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), null, 'gap ' + i + '/' + PAINT_ORDER[j]);
+        }
+    }
+}
+
+for (const count of [6, 9, 16]) {
+    test(count + ' beds keep centers, corners and gaps aligned at 1×, 1.2×, after dragging and recentering', () => {
+        const lens = new FarmLens();
+        lens.count = count;
+        assert.equal(lens.inset, count === 6 ? 45 : 0);
+        for (const zoom of [1, 1.2]) {
+            if (zoom !== lens.zoom) lens.toggle();
+            assert.equal(lens.zoom, zoom);
+            checkBeds(lens);
+            drag(lens, -35, 67);
+            assert.deepEqual([lens.x, lens.y], [-35, 67]);
+            checkBeds(lens);
+            drag(lens, 66, -89);
+            assert.deepEqual([lens.x, lens.y], [31, -22]);
+            checkBeds(lens);
+            lens.reset();
+            assert.deepEqual([lens.count, lens.x, lens.y, lens.zoom], [count, 0, 0, 1]);
+            checkBeds(lens);
+        }
+    });
+}
+
+test('pan can bring a full 44-unit target on each front or side bed inside the central play area', () => {
+    const lens = new FarmLens();
+    lens.count = MAX_FIELDS;
+    for (const zoom of [1, 1.2]) for (const i of FIELDS.keys()) {
+        lens.reset();
+        if (zoom > 1) lens.toggle();
+        drag(lens, -48 * Math.sign(FIELDS[i][0]), 68);
+        const { x, y } = lens.center(i);
+        assert.ok(Math.abs(x) + 22 <= 160 && Math.abs(y) + 22 <= 150);
+        for (const dx of [-22, 0, 22]) for (const dy of [-22, 0, 22])
+            assert.equal(lens.at({ x: x + dx, y: y + dy }), i);
+    }
+});
+
+test('seven units are tap slop, returning after a longer drag stays disqualified, reset cancels the anchor', () => {
+    const lens = new FarmLens();
+    lens.count = MAX_FIELDS;
+    for (const zoom of [1, 1.2]) {
+        if (zoom > 1) lens.toggle();
+        const start = lens.center(8);
+        lens.start(start);
+        lens.move({ x: start.x + 7, y: start.y });
+        assert.deepEqual([lens.moved, lens.x, lens.y], [false, 0, 0]);
+        lens.move({ x: start.x + 5, y: start.y + 5 });
+        assert.deepEqual([lens.moved, lens.x, lens.y], [true, 5, 5]);
+        lens.move(start);
+        assert.deepEqual([lens.moved, lens.x, lens.y], [true, 0, 0]);
+        lens.move({ x: 10000, y: -10000 });
+        assert.ok(lens.x > 0 && lens.x < 160 && lens.y < 0 && lens.y > -100);
+        lens.reset();
+        lens.move({ x: -100, y: 200 });
+        assert.deepEqual([lens.moved, lens.x, lens.y, lens.zoom], [false, 0, 0, 1]);
+    }
+});
+
+test('buildings and picnic table follow the world camera independently of the six-bed inset', () => {
+    const lens = new FarmLens();
+    lens.count = INITIAL_FIELDS;
+    for (const zoom of [1, 1.2]) {
+        lens.reset();
+        if (zoom > 1) lens.toggle();
+        drag(lens, 18, 27);
+        const at = (x, y) => lens.at({ x: lens.x + x * zoom, y: lens.y + y * zoom });
+        assert.equal(at(-106, 115), 'stock');
+        assert.equal(at(118, 115), 'shop');
+        assert.equal(at(0, 120), 'host');
+        assert.equal(at(-45, 120), 'picnic');
+        drag(lens, -12, 183);
+        assert.equal(at(-54, BED.picnicY), null);
+        assert.equal(at(118, 115), null);
+        lens.hasTable = true;
+        assert.equal(at(-54, BED.picnicY), 'picnic');
+        lens.hasTable = false;
+        checkBeds(lens);
+    }
+});

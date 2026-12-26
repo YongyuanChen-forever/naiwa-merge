@@ -160,6 +160,7 @@ export class MapHub {
     private navigation(p:Point):SceneId|null{
         if(this.current==='home')return this.islands.at(p);
         if(this.current==='classic')return this.classicBack.active&&Math.abs(p.x-49)<=40&&Math.abs(p.y-458)<=34?'home':null;
+        if(this.current==='farm'&&this.farm?.blocking)return null;
         return Math.abs(p.x+147)<=42&&Math.abs(p.y-this.altBack.position.y)<=26?'home':null;
     }
     begin(p:Point){

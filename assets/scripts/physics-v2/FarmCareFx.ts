@@ -135,7 +135,7 @@ class Care {
 export class FarmCareFx {
     private readonly pool:Care[]=[];
     constructor(private readonly world:Node){}
-    play(ids:number[],type:string,previous:Farm['plots']){
+    play(ids:number[],type:string,previous:Farm['plots'],inset:number){
         const k=type==='irrigate'?'water':type==='sow'?'plant':type==='steal'||type==='reap'?'harvest':type;
         if(!['plant','harvest','water','feed','bug','weed'].includes(k))return;
         for(let j=0;j<ids.length;j++){
@@ -143,8 +143,10 @@ export class FarmCareFx {
             if(!FIELDS[i])continue;
             const crop=k==='harvest'?previous[i]?.crop:-1;
             if(crop===undefined)continue;
-            const x=this.world.position.x+FIELDS[i][0]*this.world.scale.x;
-            (this.pool[i]??=new Care(this.world,i)).play(k,crop,j,x>75,type==='reap'||type==='harvest');
+            const x=this.world.position.x+(FIELDS[i][0]+inset)*this.world.scale.x;
+            const effect=this.pool[i]??=new Care(this.world,i);
+            effect.root.setPosition(FIELDS[i][0]+inset,FIELDS[i][1]);
+            effect.play(k,crop,j,x>75,type==='reap'||type==='harvest');
         }
     }
     clear(){

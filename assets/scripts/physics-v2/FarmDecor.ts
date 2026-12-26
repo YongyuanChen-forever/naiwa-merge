@@ -90,8 +90,8 @@ export class FarmDecor {
     constructor(parent:Node,album:boolean){
         for(let j=0;j<2;j++){
             const n=uiNode(parent,j?'Lantern':'Trellis');
-            const x=album?(j?130:-127):(j?148:-146),s=album?1.09:.97;
-            n.setPosition(x,album?-29:34);n.setScale(s,s,1);
+            const x=album?(j?130:-127):(j?172:-164),s=album?1.09:.84;
+            n.setPosition(x,album?-29:92);n.setScale(s,s,1);
             this.pieces.push(n.addComponent(Graphics));
         }
     }

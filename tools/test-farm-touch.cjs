@@ -1,0 +1,287 @@
+'use strict';
+// Node 24: V2_PLAYWRIGHT=<module> V2_CHROME=<executable> node tools/test-farm-touch.cjs build/farm-after-2
+// Use only the exported game. Fixtures go into disposable browser contexts, never player storage.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { once } = require('node:events');
+
+async function serve(root) {
+    const mime = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json',
+        '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg',
+        '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.svg': 'image/svg+xml' };
+    const server = http.createServer((req, res) => {
+        if (req.method !== 'GET') return res.writeHead(405).end();
+        try {
+            const url = new URL(req.url, 'http://127.0.0.1');
+            if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
+            const name = decodeURIComponent(url.pathname.slice(1)) || 'index.html';
+            const file = fs.realpathSync(path.join(root, name));
+            const relative = path.relative(root, file);
+            if (relative.startsWith('..') || path.isAbsolute(relative) || !fs.statSync(file).isFile())
+                return res.writeHead(404).end();
+            res.setHeader('Content-Type', mime[path.extname(file)] || 'application/octet-stream');
+            fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+        } catch { res.writeHead(404).end(); }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return { server, origin: 'http://127.0.0.1:' + server.address().port };
+}
+
+const epoch = Date.UTC(2026, 0, 1, 12);
+const key = 'naiwa.garden.local:save';
+function save(count, patch) {
+    const fresh = () => ({
+        level: 2, xp: 0, coins: 112, seeds: [6, 1, 0, 0, 0, 0], stock: [0, 0, 0, 0, 0, 0],
+        plots: Array(6).fill(null), dogUntil: 0, bags: 2, day: -1, orders: 0,
+        log: [], picked: 0, visits: 0, ticket: { id: 0, i: 0, qty: 3, price: 17 }, picnic: 0,
+    });
+    const self = { ...fresh(), plots: Array(count).fill(null), ...patch };
+    return JSON.stringify({ formatVersion: 1, namespace: 'naiwa.garden.local', schemaVersion: 1,
+        revision: 8, appliedKeys: [], data: { self, homes: [fresh(), fresh(), fresh()], season: epoch, visit: epoch } });
+}
+const sprout = () => ({ crop: 0, start: epoch, end: epoch + 30000, wet: false, fed: false,
+    trouble: '', cared: false, taken: [] });
+
+// Resolve stage coordinates with the actual Cocos camera. Inputs go through Chromium's touch dispatcher.
+async function exercise(browser, origin, width, height, saved, scenario, inset) {
+    const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true,
+        deviceScaleFactor: 2, storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: key, value: saved }] }] } });
+    try {
+        const page = await context.newPage(), client = await context.newCDPSession(page), errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()); });
+        await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+        await page.addInitScript(time => {
+            const actual = Date.now, start = actual();
+            window.advance = delta => { time += delta; };
+            Date.now = () => time + actual() - start;
+        }, epoch);
+        await page.goto(origin);
+        await page.waitForFunction(() => !!window.System?.import);
+        await page.evaluate(async inset => {
+            window.engine = await System.import('cc');
+            if (!inset) return;
+            // Only the geometry supplied to the game is simulated. No change to the Web export.
+            window.wx = { getMenuButtonBoundingClientRect: () => ({ bottom: inset.capsule }),
+                getWindowInfo: () => ({ windowHeight: innerHeight }) };
+            engine.sys.getSafeAreaRect = () => {
+                const v = engine.view.getVisibleSize(), unit = v.height / innerHeight;
+                return new engine.Rect(0, inset.bottom * unit, v.width, v.height - (inset.top + inset.bottom) * unit);
+            };
+        }, inset);
+        await page.waitForFunction(() => {
+            const app = engine.director.getScene()?.getChildByName('Canvas')?.getComponent('NaiwaPreviewBootstrap');
+            return !!app?.simulation && !app.startup;
+        });
+        await page.evaluate(() => {
+            const canvas = engine.director.getScene().getChildByName('Canvas');
+            const stage = canvas.getChildByName('IslandStage').getComponent(engine.UITransform);
+            const app = canvas.getComponent('NaiwaPreviewBootstrap');
+            window.farm = () => app.maps.farm;
+            window.screenPoint = ([x, y]) => {
+                const world = stage.convertToWorldSpaceAR(new engine.Vec3(x, y, 0));
+                const pos = canvas.getComponent(engine.Canvas).cameraComponent.worldToScreen(world, new engine.Vec3());
+                const el = engine.game.canvas, rect = el.getBoundingClientRect();
+                const px = rect.left + pos.x * rect.width / el.width, py = rect.bottom - pos.y * rect.height / el.height;
+                if (!(px > 0 && px < innerWidth && py > 0 && py < innerHeight)) throw Error('Offscreen target ' + [x, y]);
+                return { x: px, y: py, id: 1 };
+            };
+        });
+        const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        const send = (type, point) => client.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+        const hold = async (...path) => {
+            const points = await page.evaluate(points => points.map(screenPoint), path);
+            await send('touchStart', points[0]);
+            for (const point of points.slice(1)) await send('touchMove', point);
+            await frames();
+        };
+        const release = async () => { await send('touchEnd'); await frames(); };
+        const drag = async (...path) => { await hold(...path); await release(); };
+        const button = id => page.evaluate(id => {
+            const control = farm().buttons.find(b => b.id === id);
+            if (!control) throw Error('Missing ' + id + ' among ' + farm().buttons.map(b => b.id).join(', '));
+            return [control.x, control.y];
+        }, id);
+        const hit = async id => drag(await button(id));
+        const field = id => page.evaluate(id => {
+            const { x, y } = farm().scene.lens.center(id);
+            return [x, y];
+        }, id);
+        const go = async id => drag(await field(id));
+        const camera = () => page.evaluate(() => {
+            const { x, y, zoom } = farm().scene.lens;
+            return [x, y, zoom];
+        });
+        const read = () => page.evaluate(() => farm().me);
+        await frames();
+        if (inset) {
+            const [top, bottom] = await page.evaluate(() => [screenPoint([0, 388]).y, screenPoint([0, -388]).y]);
+            assert.ok(top >= inset.capsule + 4 && bottom <= height - inset.bottom + 1, JSON.stringify({ top, bottom, inset }));
+            console.log('Simulated safe area', width, height, 'visible span', top.toFixed(1), bottom.toFixed(1));
+        }
+        await drag([0, -324]);
+        await page.waitForFunction(() => farm()?.scene.ready);
+        assert.deepEqual(await read(), JSON.parse(saved).data.self, 'Fixture did not load');
+        await scenario({ page, hold, release, drag, hit, button, go, field, camera, read });
+        assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).data.self, key), await read());
+        assert.deepEqual(errors, []);
+        console.log('PASS', width + '×' + height, scenario.name);
+    } finally { await context.close(); }
+}
+
+async function refillCare({ page, read, go, hit, field, camera, button, hold, release, drag }) {
+    const before = await read();
+    await hit('lens-zoom');
+    await drag([0, 0], [17, 43]);
+    const view = await camera();
+    assert.ok(view[0] > 0 && view[1] > 0 && view[2] === 1.2);
+    await go(0);
+    await hit('seed-pick-0');
+    await hit('market-cancel');
+    assert.deepEqual(await read(), before);
+    await go(0);
+    await hit('seed-pick-0');
+    const yes = await button('market-confirm-refill');
+    await drag(yes);
+    await drag(yes);
+    const bought = await read();
+    assert.deepEqual([bought.coins, bought.seeds[0], bought.plots[0].crop, bought.plots[0].wet], [0, 0, 0, false]);
+    assert.deepEqual(await camera(), view);
+    // The countdown for the lower plot must not capture a tap on its upper neighbor.
+    await go(1);
+    await go(0);
+    const wet = await read();
+    assert.ok(wet.plots[0].wet && wet.plots[1].wet);
+    await page.evaluate(() => advance(350)); // End the same-location double-tap guard before deliberately reusing plot 0.
+    await hit('tool-feed');
+    await go(0);
+    await hit('feed-cancel');
+    assert.deepEqual(await read(), wet);
+    await hit('tool-feed');
+    await hold(await field(0));
+    assert.equal(await page.evaluate(() => farm().site), 0);
+    await page.evaluate(() => advance(31000));
+    await release();
+    assert.deepEqual(await read(), wet, 'Pressing a seedling must not harvest it when it ripens under the finger');
+    await go(0);
+    const ripe = await read();
+    assert.deepEqual([ripe.plots[0], ripe.stock[0], ripe.bags], [null, 5, 2]);
+}
+
+async function bulkShopStock({ page, read, hit, button, hold, release, drag }) {
+    const before = await read();
+    await hit('tool-plant');
+    await hit('seed-pick-0');
+    await hit('batch-sow');
+    assert.deepEqual(await read(), before);
+    await hit('market-confirm-bulk');
+    const stocked = await read();
+    assert.deepEqual([stocked.coins, stocked.seeds[0], stocked.plots], [109, 7, before.plots]);
+    await hit('batch-sow');
+    const planted = await read();
+    assert.equal(planted.seeds[0], 0);
+    assert.ok(planted.plots.every(p => p?.crop === 0));
+    await hit('tab1');
+    await hit('market-crop-1');
+    const pay = await button('market-confirm-buy'), [x, y] = pay;
+    await drag(pay, [x + 55, y]); // Movement stays within the wide button.
+    assert.deepEqual(await read(), planted);
+    await drag(pay, [x, y + 100], pay);
+    assert.deepEqual(await read(), planted);
+    await hold(pay);
+    assert.equal(await page.evaluate(() => farm().pressed?.id), 'market-confirm-buy');
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    await release();
+    assert.deepEqual(await read(), planted);
+    await hit('market-crop-1');
+    await hit('market-more');
+    await hit('market-more');
+    await hit('market-confirm-buy');
+    const purchased = await read();
+    assert.deepEqual([purchased.coins, purchased.seeds[1], purchased.plots], [91, 4, planted.plots]);
+    await hit('tab2');
+    await hit('stock-crop-2');
+    await hit('stock-extra-2');
+    const sold = await read();
+    assert.deepEqual(sold.stock, [12, 5, 5, 10, 8, 9]);
+    assert.equal(sold.coins - purchased.coins, 168);
+}
+
+async function lastBag({ page, go, hit, read, button }) {
+    await hit('tool-feed');
+    await go(0);
+    await hit('feed-0');
+    const fed = await read();
+    assert.equal(fed.bags, 0);
+    assert.ok(fed.plots[0].fed);
+    assert.equal(await page.evaluate(() => farm().hand), null, 'An empty bag should leave the player free to tend other plots');
+    await hit('tool-feed');
+    await button('market-confirm-bag');
+    await hit('market-cancel');
+    assert.deepEqual(await read(), fed);
+    await go(1);
+    assert.ok((await read()).plots[1].wet);
+    await hit('tab1');
+    await hit('market-crop-1');
+    await hit('market-cancel');
+    await hit('tab0');
+}
+
+async function harvestCorners({ read, hit, go, drag, camera }) {
+    await hit('lens-zoom');
+    await drag([0, 15], [-46, 99]);
+    const [x, y, zoom] = await camera();
+    assert.ok(x < 0 && y > 0 && zoom === 1.2);
+    assert.equal((await read()).picked, 0);
+    for (const i of [12, 9]) {
+        await go(i);
+        assert.equal((await read()).plots[i], null);
+    }
+    await drag([0, 15], [92, 15]);
+    for (const i of [15, 0]) {
+        await go(i);
+        assert.equal((await read()).plots[i], null);
+    }
+    await hit('lens-reset');
+    assert.deepEqual(await camera(), [0, 0, 1]);
+    await go(14);
+    await go(13);
+    assert.equal((await read()).picked, 6);
+    await hit('tool-harvest');
+    await hit('batch-reap');
+    const final = await read();
+    assert.ok(final.plots.every(p => p === null));
+    assert.equal(final.picked, 16);
+}
+
+async function main() {
+    assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
+        'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
+    const root = fs.realpathSync(process.argv[2]);
+    assert(fs.existsSync(path.join(root, 'index.html')), 'Expected a Web build');
+    const { chromium } = require(process.env.V2_PLAYWRIGHT);
+    console.log('Testing Cocos Web export:', root);
+    const { server, origin } = await serve(root);
+    let browser;
+    try {
+        browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
+        await exercise(browser, origin, 390, 844, save(6, { coins: 3, seeds: [0, 1, 0, 0, 0, 0],
+            plots: [null, sprout(), null, null, null, null] }), refillCare);
+        await exercise(browser, origin, 430, 932, save(7, { orders: 2, picnic: 3,
+            ticket: { id: 2, i: 2, qty: 5, price: 75 }, stock: [12, 5, 29, 10, 8, 9] }), bulkShopStock);
+        await exercise(browser, origin, 320, 568, save(16, { level: 11, plots: Array.from({ length: 16 },
+            () => ({ ...sprout(), start: epoch - 31000, end: epoch - 1000 })) }), harvestCorners);
+        for (const [width, height, capsule, bottom] of [[320, 568, 55, 8], [390, 844, 78, 34], [430, 932, 88, 34]]) {
+            await exercise(browser, origin, width, height, save(6, { bags: 1, plots: [sprout(), sprout(), null, null, null, null] }),
+                lastBag, { top: capsule - 30, capsule, bottom });
+        }
+    } finally {
+        server.close();
+        await browser?.close();
+    }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
