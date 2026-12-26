@@ -430,6 +430,67 @@ async function fieldTrouble({ page, hit, go, read, drag }) {
     assert.deepEqual([f.plots[1].wet,f.plots[1].trouble,f.bags,f.coins], [true,'',before.bags,before.coins]);
 }
 
+async function picnicBank({ page, drag, hit, camera, read }) {
+    const before = await read(), current = () => page.evaluate(() => farm().page);
+    const labels = () => page.evaluate(() => farm().labels.filter(l => l.node.active).map(l => l.string));
+    const spot = () => page.evaluate(() => {
+        const f = farm(), l = f.scene.lens, n = f.album.small.root;
+        if (!n.activeInHierarchy) throw Error('Picnic hidden on the near bank');
+        return [l.x + n.position.x * l.zoom, l.y + n.position.y * l.zoom];
+    });
+    assert.equal(await page.evaluate(() => farm().scene.signs[1].getChildByName('Name')
+        .getComponent(engine.Label).string), '商店');
+    assert.ok((await labels()).includes('商店'));
+    for (const open of [() => drag([118, 115]), () => hit('tab1')]) {
+        await open();
+        assert.equal(await current(), 'shop');
+        assert.equal((await labels()).filter(s => s === '商店').length, 2, 'shelf header and navigation');
+        await hit('tab0');
+    }
+    await drag([0, -140], [0, 135]);
+    const [x, y, z] = await camera();
+    await drag([x - 54 * z, y - 263 * z]);
+    assert.equal(await current(), 'land');
+    await drag(await spot());
+    assert.equal(await current(), 'picnic');
+    await hit('tab4');
+    await hit('diary-picnic');
+    assert.equal(await current(), 'picnic');
+    await hit('album-play');
+    await page.waitForFunction(() => farm().touring && farm().tourTime > .7);
+    assert.ok(await page.evaluate(() => {
+        const f = farm(), w = f.scene.world, p = f.album.small.root.position;
+        return Math.abs(w.position.x + w.scale.x * p.x) < 1 &&
+            Math.abs(w.position.y + w.scale.y * p.y + 68) < 1;
+    }));
+    await drag([0, 0]);
+    assert.equal(await current(), 'picnic');
+    await hit('tab0');
+    assert.deepEqual(await camera(), [0, 0, 1]);
+    await hit('lens-zoom');
+    await drag([0, -140], [33, 202]);
+    assert.equal((await camera())[2], 1.2);
+    await drag(await spot());
+    assert.equal(await current(), 'picnic');
+    assert.deepEqual(await read(), before, 'no purchase, order or new reward while visiting');
+}
+
+async function firstGuest({ page, drag, hit, read }) {
+    const before = await read(), current = () => page.evaluate(() => farm().page);
+    await drag([0, -140], [0, 135]);
+    for (const x of [-72, 60]) {
+        await drag([x, -71]);
+        assert.equal(await current(), 'land', 'empty grass above the cloth');
+    }
+    await drag([-6, -85]);
+    assert.equal(await current(), 'picnic', 'tap the rabbit');
+    await hit('tab0');
+    await drag([0, -140], [0, 135]);
+    await drag([62, -152]);
+    assert.equal(await current(), 'picnic', 'tap the tablecloth');
+    assert.deepEqual(await read(), before);
+}
+
 async function main() {
     assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
         'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
@@ -441,6 +502,10 @@ async function main() {
     let browser;
     try {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
+        await exercise(browser, origin, 430, 932, save(6, { level: 7, picnic: 1, orders: 2,
+            ticket: { id: 2, i: 2, qty: 5, price: 75 } }), firstGuest);
+        await exercise(browser, origin, 390, 844, save(9, { level: 7, picnic: 3, orders: 2,
+            ticket: { id: 2, i: 2, qty: 5, price: 75 } }), picnicBank);
         await exercise(browser, origin, 390, 844, save(6, { coins: 3, seeds: [0, 1, 0, 0, 0, 0],
             plots: [null, sprout(), null, null, null, null] }), refillCare);
         await exercise(browser, origin, 430, 932, save(7, { orders: 2, picnic: 3,

@@ -1,13 +1,14 @@
-import {Graphics,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid} from 'cc';
+import {Graphics,Mask,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {areaLevel,type Farm} from './FarmCore';
-import {FarmLens,PAINT_ORDER,signsVisible,hostVisible} from './FarmLens';
-import {dot,oval,plot} from './FarmArt';
+import {FarmLens,PAINT_ORDER,PICNIC_SITE,signsVisible,hostVisible} from './FarmLens';
+import {dot,oval,plot,picnicGarden} from './FarmArt';
 import {hitsCrop} from './FarmCrops';
 import {FarmCareFx} from './FarmCareFx';
 import {orchardTexture} from './FarmAssets';
 import {FarmBreeze} from './FarmBreeze';
+import {SHOP_NAME} from './FarmUI';
 import {FarmCompanion} from './FarmCompanion';
 
 export class FarmScene {
@@ -54,9 +55,9 @@ export class FarmScene {
         const farmer=uiNode(guide,'Gardener');
         for(const rank of [6,5,8] as const)this.people.push(theme.mountPortrait(farmer,rank,34,false,false).node);
         this.companion=new FarmCompanion(farmer,shadow.node);
-        for(const [x,text] of [[-106,'仓库'],[118,'种子店']] as const){
+        for(const [x,text] of [[-106,'仓库'],[118,SHOP_NAME]] as const){
             const sign=uiNode(world,'VillageSign');this.signs.push(sign);sign.setPosition(x,115);
-            const g=sign.addComponent(Graphics),w=text.length===2?66:79;
+            const g=sign.addComponent(Graphics),w=66;
             fillBox(g,0,-1,w+5,29,12,'#793F1F');fillBox(g,0,1,w+3,27,11,'#E09C54');
             fillBox(g,0,2,w,23,10,'#FFEEB4');
             for(const d of [-1,1])dot(g,d*(w/2-6),2,1.7,'#A3602D');
@@ -104,8 +105,8 @@ export class FarmScene {
             if(this.stopped||!isValid(this.scenery)||!tex)return;
             // Only the sky and grass edge extend on tall screens. The village itself keeps its aspect.
             const w=590,h=w*tex.height/tex.width,mid=-27;
-            const part=(name:string,y:number,height:number,strip:number,band=2)=>{
-                const sprite=uiNode(this.scenery,name).addComponent(Sprite);
+            const part=(name:string,y:number,height:number,strip:number,band=2,parent=this.scenery)=>{
+                const sprite=uiNode(parent,name).addComponent(Sprite);
                 const frame=new SpriteFrame();frame.texture=tex;frame.packable=false;
                 // Keep filtering inside the selected band on renderers with wrapping samplers.
                 const rows=strip>=0?band:tex.height-4;
@@ -116,14 +117,51 @@ export class FarmScene {
                 return sprite;
             };
             part('Sky',mid+h/2+249,500,1);
-            // Mirror a real hedgerow instead of stretching a single scanline below the river.
-            const band=Math.floor(80*tex.width/w),edge=mid-h/2;
-            for(let k=0;k<5;k++){
-                const hedge=part('Hedge',edge-55-k*111,113,tex.height-band-2,band);
-                if(k%2===0)hedge.node.setScale(1,-1,1);
-                hedge.color=paint(['#EBF3EB','#ADCAAB','#81AE84','#709D75','#65966C'][k]);
-            }
             part('Dairy',mid,h,-1);
+            // Keep the clipping local to two static scenery layers. The water,
+            // picnic group and input targets are never inside a mask.
+            const clip=(name:string)=>{
+                const node=uiNode(this.scenery,name);
+                node.addComponent(Mask).type=Mask.Type.GRAPHICS_STENCIL;
+                const g=node.getComponent(Graphics)!;
+                g.clear();g.fillColor=paint('#FFFFFF');
+                return g;
+            };
+            const edge=mid-h/2;
+            // Upper edge of the near hedge overlaps the old bushes. Follow the
+            // leaves at both extremes of the zoomed camera, clear of the flowers.
+            const border=clip('NearBank');
+            border.moveTo(-295,-397);
+            for(let i=0;i<30;i++){
+                const x=-295+i*20,y=-397+5*Math.sin(i*3.6);
+                border.quadraticCurveTo(x+6,y+9,x+15,y+8);
+                border.quadraticCurveTo(x+15,y+2,x+13,y);
+                border.lineTo(x+20,-397+5*Math.sin((i+1)*3.6));
+            }
+            border.lineTo(305,-980);border.lineTo(-295,-980);border.close();border.fill();
+            const shade=part('Understory',edge-422,295,tex.height-162,160,border.node);
+            shade.color=paint('#4B7554');
+            const leaves=part('Leaves',edge-238,113,tex.height-94,92,border.node);
+            leaves.node.setScale(1,-1,1);
+            part('Hedge',edge-71,226,tex.height-194,192,border.node);
+
+            // Reuse the original meadow between the two banks, with the sides
+            // tucked inside the bushes. The trail begins at the foot of the bridge.
+            const path=clip('PicnicLawn');
+            path.moveTo(-158,-414);
+            path.quadraticCurveTo(-158,-398,-146,-387);
+            path.quadraticCurveTo(-148,-373,-129,-367);
+            path.bezierCurveTo(-74,-318,63,-348,105,-316);
+            path.bezierCurveTo(139,-318,154,-331,155,-357);
+            path.quadraticCurveTo(163,-362,163,-375);
+            path.bezierCurveTo(183,-404,150,-443,104,-451);
+            path.bezierCurveTo(48,-468,43,-488,-25,-479);
+            path.bezierCurveTo(-70,-478,-94,-453,-119,-451);
+            path.quadraticCurveTo(-152,-439,-158,-414);
+            path.close();path.fill();
+            const meadow=part('Clearing',-407,187,713,332,path.node);
+            meadow.color=paint('#EDF3DC');
+            picnicGarden(uiNode(this.scenery,'GardenPath').addComponent(Graphics));
             this.ready=true;
         });
     }
@@ -136,7 +174,9 @@ export class FarmScene {
     peek(fraction:number){
         const l=this.lens;
         const q=fraction*fraction*(3-2*fraction),z=l.zoom+(1.28-l.zoom)*q;
-        this.world.setPosition(l.x+(68-l.x)*q,l.y+(220-l.y)*q);
+        // Move the picnic to the centre of the view just before the album opens.
+        const x=-PICNIC_SITE.x*1.28,y=-PICNIC_SITE.y*1.28-68;
+        this.world.setPosition(l.x+(x-l.x)*q,l.y+(y-l.y)*q);
         this.world.setScale(z,z,1);
         this.guide.active=hostVisible(this.world.position.y,z);
         for(const sign of this.signs)sign.active=!this.visiting&&signsVisible(this.world.position.y,z);

@@ -1,4 +1,4 @@
-import {BED,signsVisible} from './FarmLens';
+import {PICNIC_SITE,picnicSeats,picnicVisible,signsVisible} from './FarmLens';
 import {Graphics,Node,Label,Sprite,SpriteFrame,UITransform,isValid} from 'cc';
 import {picnicTexture} from './FarmAssets';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
@@ -78,7 +78,7 @@ class Group {
         if(this.stage===stage&&this.framed===framed)return;
         this.framed=framed;
         this.stage=stage;this.shadows.clear();
-        const xs=stage<=1?[0]:stage===2?[-52,43]:framed?[-68,64,0]:[-86,83,0];
+        const xs=framed&&stage===3?[-68,64,0]:picnicSeats(stage);
         for(let i=0;i<3;i++){
             const a=this.actors[i];a.active=i<xs.length;if(!a.active)continue;
             const s=framed&&stage>=2?(i===1?.78:.9):1;
@@ -118,12 +118,14 @@ export class FarmPicnic {
     private retryAfter=0;
     private disposed=false;
     private time=0;
-    private hasTable=false;
+    private tableAvailable=false;
+    get hasTable(){return this.bank.active&&this.tableAvailable;}
     constructor(world:Node,parent:Node,theme:NaiwaTheme){
         this.bank=uiNode(world,'RiverPicnic');
         this.worldDecor=new FarmDecor(this.bank,false);
         this.small=new Group(this.bank,theme);
-        this.small.root.setScale(.47,.47,1);this.small.root.setPosition(-54,BED.picnicY);
+        this.small.root.setScale(PICNIC_SITE.scale,PICNIC_SITE.scale,1);
+        this.small.root.setPosition(PICNIC_SITE.x,PICNIC_SITE.y);
         this.basketNode=uiNode(this.bank,'Invite');
         this.basketNode.setPosition(-45,120);this.basketNode.addComponent(Graphics);
         const overlay=this.overlay=uiNode(parent,'PicnicAlbum');overlay.active=false;
@@ -159,11 +161,11 @@ export class FarmPicnic {
     dispose(){this.disposed=true;if(this.frame&&isValid(this.frame))this.frame.destroy();}
     refresh(stage:number,ready:boolean,guest:boolean,mode:'off'|'card'|'tour'|'yard',replay:boolean,styles:readonly number[],served=-1,lit=false){
         this.bank.active=!guest;
-        this.hasTable=stage>0||styles[0]>=0||lit;
+        this.tableAvailable=stage>0||styles[0]>=0||lit;
         if(!guest&&mode!=='yard'){
             this.worldDecor.set(styles);
             this.small.refresh(stage,styles[0],false,served,lit);
-            this.small.root.active=this.hasTable&&this.bank.parent!.position.y>55;
+            this.placeOnBank();
         }
         const key=stage+'-'+ready;
         if(!guest&&key!==this.key){
@@ -191,12 +193,15 @@ export class FarmPicnic {
             this.overlay.active=false;
         }
     }
+    private placeOnBank(){
+        const w=this.bank.parent!;
+        this.basketNode.active=signsVisible(w.position.y,w.scale.y);
+        this.small.root.active=this.hasTable&&picnicVisible(w.position.y,w.scale.y);
+    }
     tick(dt:number,tourTime:number|null){
         const t=this.time+=dt;
         this.basketNode.setPosition(-45,120+Math.sin(t*3)*1.6);
-        const w=this.bank.parent!;
-        this.basketNode.active=signsVisible(w.position.y,w.scale.y);
-        this.small.root.active=this.hasTable&&w.position.y>55;
+        this.placeOnBank();
         if(this.bank.active&&this.small.root.active)this.small.animate(t,tourTime??-1);
         if(tourTime!==null){
             const a=tourTime-.53;

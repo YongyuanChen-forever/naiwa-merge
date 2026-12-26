@@ -387,7 +387,7 @@ test('concurrent purchase conflicts require explicit reload, no overwrite or dup
     assert.equal(new FarmBook(p, T).data.self.xp, 1);
 });
 
-const { FarmLens, BED, PAINT_ORDER, signsVisible, hostVisible } = current('FarmLens');
+const { FarmLens, PICNIC_SITE, picnicVisible, PAINT_ORDER, signsVisible, hostVisible } = current('FarmLens');
 
 test('nine beds restore the diagonal 62 × 38 projection and the old plot IDs', () => {
     const lens = new FarmLens();
@@ -524,12 +524,32 @@ test('buildings and picnic table follow the world camera independently of plot c
         assert.equal(at(118, 115), 'shop');
         assert.equal(at(0, 120), 'host');
         assert.equal(at(-45, 120), 'picnic');
+        assert.equal(picnicVisible(lens.y, zoom), false);
+        const { x, y, scale } = PICNIC_SITE;
+        assert.ok(y + 101 * scale < -310, 'star lights must stay below the stream');
         drag(lens, -12, 183);
-        assert.equal(at(-54, BED.picnicY), null);
+        assert.equal(picnicVisible(lens.y, zoom), true);
+        assert.equal(at(x, y), null);
         assert.equal(at(118, 115), null);
-        lens.hasTable = true;
-        assert.equal(at(-54, BED.picnicY), 'picnic');
-        lens.hasTable = false;
+        lens.picnicStage = 1;
+        assert.equal(at(x - 110 * scale, y + 60 * scale), null, 'empty seat on grass');
+        assert.equal(at(x + 110 * scale, y + 10 * scale), null);
+        assert.equal(at(x, y + 60 * scale), 'picnic', 'first guest');
+        assert.equal(at(x + 118 * scale, y - 40 * scale), 'picnic', 'corner by the first guest');
+        lens.picnicStage = 2;
+        assert.equal(at(x - 52 * scale, y + 40 * scale), 'picnic');
+        assert.equal(at(x + 43 * scale, y + 20 * scale), 'picnic');
+        assert.equal(at(x - 110 * scale, y + 40 * scale), null);
+        lens.picnicStage = 3;
+        assert.equal(at(x, y), 'picnic');
+        assert.equal(at(-54, -263), null, 'the fish and the old table are not a button');
+        assert.equal(at(x + 145 * scale, y), null);
+        if (zoom > 1) assert.equal(at(x, y - 88 * scale), null, 'behind the bottom bar');
+        drag(lens, 57, 190);
+        assert.equal(at(x - 86 * scale, y + 48 * scale), 'picnic', 'rabbit');
+        assert.equal(at(x + 118 * scale, y - 78 * scale), 'picnic', 'tablecloth');
+        assert.equal(at(x, y - 98 * scale), null);
+        lens.picnicStage = null;
         checkBeds(lens);
     }
 });

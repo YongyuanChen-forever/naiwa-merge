@@ -4,7 +4,7 @@ import {BAG_COST,CROPS,DOG_COST,DOG_DURATION,MAX_SEED_BUY,type Action} from './F
 import {dot,oval} from './FarmArt';
 import {cropIcon} from './FarmCrops';
 import {toolArt} from './FarmTools';
-import type {FarmUI} from './FarmUI';
+import {SHOP_NAME,type FarmUI} from './FarmUI';
 
 const wood='#643119',coffee='#522811',cream='#FFF8DF',green='#287554';
 const station=[-109,0,109] as const;
@@ -112,7 +112,7 @@ function canopy(ui:FarmUI){
     }
     b.path('#41742D',4,0,262,0,271);
     leaf(g,0,266,-22,14,false);leaf(g,0,267,23,17,false);
-    ui.word('种子店',0,237,153,33,coffee);
+    ui.word(SHOP_NAME,0,237,153,33,coffee);
 }
 
 function counter(ui:FarmUI){

@@ -76,8 +76,8 @@ export class FarmBreeze {
             this.gleam.setPosition((mill?109:-108)+10*(p-.5),(mill?204:179)+6*p);
             this.gleam.setScale(k,k,1);
         }
-        // The lower panel masks the river until the player pans toward the bridge.
-        this.stream.active=this.world.position.y>42;
+        // Keep the fish with the water while the camera pans or zooms.
+        this.stream.active=this.world.position.y-266*this.world.scale.y> -300;
         if(!this.stream.active)return;
         // Swim a shallow figure of eight between the lily and the bridge.
         const phase=t*.88;

@@ -1,6 +1,8 @@
 import type {Graphics} from 'cc';
 import type {Action,Farm} from './FarmCore';
 
+export const SHOP_NAME='商店';
+
 export type Page='meals'|'yard'|'picnic'|'land'|'shop'|'stock'|'friends'|'diary'|'code'|'connect'|'visits'|'tea'|'celebrate';
 /** Shared Cocos drawing surface. The caller owns input dispatch, storage and label reuse. */
 export interface FarmUI {

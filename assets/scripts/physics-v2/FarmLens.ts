@@ -1,7 +1,12 @@
 // Keep the permanent slot numbers along the two axes of the original farm.
 // Read the diagonals from the back of the field towards the player.
 const slots=[[0,2,5,9],[1,4,7,10],[3,6,8,11],[15,14,13,12]];
-export const BED={picnicY:-263};
+// MilkValley coordinates (Y up). The near edge of the river is at about -310.
+// The whole group, from the star lights to the fringe, fits on the lower lawn.
+export const PICNIC_SITE={x:-6,y:-382,scale:.60} as const;
+const seats=[[0],[-52,43],[-86,83,0]] as const;
+export const picnicSeats=(stage:number)=>seats[stage<=1?0:stage===2?1:2];
+export const picnicVisible=(panY:number,zoom:number)=>panY+(PICNIC_SITE.y+PICNIC_SITE.scale*85)*zoom> -300;
 // The bottom edge of the fixed village controls is at y=251.
 export const signsVisible=(y:number,zoom:number)=>y+143*zoom<250;
 export const hostVisible=(y:number,zoom:number)=>y+169*zoom<250;
@@ -28,7 +33,7 @@ export class FarmLens {
     y=0;
     zoom=1;
     count=0;
-    hasTable=false;
+    picnicStage:number|null=null;
     private grab:XY|null=null;
     private anchor={x:0,y:0};
     moved=false;
@@ -85,7 +90,12 @@ export class FarmLens {
             if(Math.abs(dx)/half+Math.abs(dy)/rise<=1)return i;
             if(i<this.count&&Math.abs(dx)<half&&dy>0&&dy<48&&foreground?.(i,dx,dy))return i;
         }
-        if(this.hasTable&&this.y>55&&Math.abs(x+54)<69&&Math.abs(y-BED.picnicY)<43)return 'picnic';
+        if(this.picnicStage!==null&&picnicVisible(this.y,this.zoom)&&p.y> -298){
+            const u=(x-PICNIC_SITE.x)/PICNIC_SITE.scale,v=(y-PICNIC_SITE.y)/PICNIC_SITE.scale;
+            // The blanket stays full width. Above it only occupied seats respond.
+            if(v>=-90&&v<=-24&&Math.abs(u)<=132)return 'picnic';
+            if(v> -32&&v<=80&&picnicSeats(this.picnicStage).some(cx=>Math.abs(u-cx)<=47))return 'picnic';
+        }
         if(signsVisible(this.y,this.zoom)&&Math.abs(x+45)<=21&&Math.abs(y-120)<22)return 'picnic';
         if(hostVisible(this.y,this.zoom)&&Math.abs(x)<=26&&y>=103&&y<=163)return 'host';
         if(signsVisible(this.y,this.zoom)&&y>=93&&y<=243){

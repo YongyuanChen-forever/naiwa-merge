@@ -14,7 +14,7 @@ import {FarmPicnic} from './FarmPicnic';
 import {FarmScene} from './FarmScene';
 import {FarmHarvest} from './FarmHarvest';
 import {toolArt} from './FarmTools';
-import type {Page,FarmUI} from './FarmUI';
+import {SHOP_NAME,type Page,type FarmUI} from './FarmUI';
 import {FarmMarket,seedPacket} from './FarmMarket';
 import {FarmPanels} from './FarmPanels';
 import {resourcesBar,gardenSigns} from './FarmTray';
@@ -456,12 +456,12 @@ export class FarmGame {
         const lit=local&&tea.rounds>0,party=this.page==='celebrate',card=party||this.page==='tea';
         for(const n of this.faces)n.active=false;
         this.teaCard.refresh(local&&card,tea.mask,party,party?tea.rounds:tea.rounds+1);
-        this.scene.lens.hasTable=!guest&&(look[0]>=0||lit);
         const editing=this.page==='yard'&&!this.error&&!guest;
         if(editing)look[this.spot]=this.sample;
         const daily=dailyMenu(this.me,now);
         this.album.refresh(stage,ready,!!guest,this.touring?'tour':editing?'yard':this.page==='picnic'&&!this.error?'card':'off',this.replay,look,
             !guest&&daily.done?daily.choices[daily.pick].id:-1,lit);
+        this.scene.lens.picnicStage=this.album.hasTable?stage:null;
         if(this.dialog==='settings'){
             this.album.refresh(stage,ready,!!guest,'off',false,look,-1,lit);
             this.teaCard.refresh(false,tea.mask,false,0);
@@ -522,7 +522,7 @@ export class FarmGame {
                         p==='friends'&&local&&(this.local.unread||tea.mask===7&&dayOf(now)>tea.day)){
                         dot(this.g,x+18,-315,5.6,milk);dot(this.g,x+18,-315,4.3,'#EB5326');
                     }
-                    this.word(['田地','种子店','仓库','邻居','手记'][i],x,-352,63,14,on?milk:ink);
+                    this.word(['田地',SHOP_NAME,'仓库','邻居','手记'][i],x,-352,63,14,on?milk:ink);
                     this.area('tab'+i,x,-337,71,68,()=>this.change(p));
                 });
             }
