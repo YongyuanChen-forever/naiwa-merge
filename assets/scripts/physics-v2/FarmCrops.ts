@@ -1,6 +1,7 @@
 import type {Color,Graphics} from 'cc';
 import {paint} from '../render/UIPrimitives';
 import {CROPS,type Plant} from './FarmCore';
+import type {FieldGrid} from './FarmLens';
 
 const greens=['#285D37','#539F3F','#ADDB4F'] as const;
 const mint=['#266045','#359854','#83CE52'] as const;
@@ -43,9 +44,9 @@ class CropProbe {
     close(){this.lineTo(this.startX,this.startY);}
     fill(){if(this.inside&&this.fillColor.a===255)this.hit=true;this.inside=false;}
 }
-export function hitsCrop(x:number,y:number,p:Plant,now:number,expanded:boolean){
+export function hitsCrop(x:number,y:number,p:Plant,now:number,side:FieldGrid['side']){
     const probe=new CropProbe(x,y);
-    cropCluster(probe,0,0,p,now,expanded);
+    cropCluster(probe,0,0,p,now,side);
     return probe.hit;
 }
 
@@ -235,12 +236,14 @@ function runner(b:Brush,side:number){
 // Back to front, with a little perspective and a different bend on each stem.
 const rows=[[0,13,.79,.05],[-24,1,.97,-.075],[24,-1,1,.06],[1,-12,1.1,-.04]] as const;
 const compactRows=[[-14,3,.83,-.09],[14,4,.86,.09],[0,-10,.99,-.05]] as const;
-export function cropCluster(g:Graphics|CropProbe,x:number,y:number,p:Plant,now:number,expanded:boolean):void {
+// Keep the fruit legible at 5×5 and leave room at the front for care markers.
+const pairedRows=[[-6.5,1,.76,.045],[6,-2,.82,-.065]] as const;
+export function cropCluster(g:Graphics|CropProbe,x:number,y:number,p:Plant,now:number,side:FieldGrid['side']):void {
     const ripe=now>=p.end;
     const progress=Math.max(0,(now-p.start)/Math.max(1,p.end-p.start));
     const young=progress<.27;
     const growth=ripe?1:young?.72+progress:.79+progress*.21;
-    for(const [dx,dy,scale,lean] of expanded?compactRows:rows){
+    for(const [dx,dy,scale,lean] of side===5?pairedRows:side===4?compactRows:rows){
         if(g instanceof CropProbe&&g.hit)return;
         const b=new Brush(g,x+dx,y+dy,scale*growth,lean);
         const radius=ripe?14:young?9:12;

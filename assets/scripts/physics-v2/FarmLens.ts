@@ -1,6 +1,12 @@
 // Keep the permanent slot numbers along the two axes of the original farm.
 // Read the diagonals from the back of the field towards the player.
-const slots=[[0,2,5,9],[1,4,7,10],[3,6,8,11],[15,14,13,12]];
+const slots=[
+    [0, 2, 5, 9,16],
+    [1, 4, 7,10,17],
+    [3, 6, 8,11,18],
+    [15,14,13,12,19],
+    [24,23,22,21,20],
+];
 // MilkValley coordinates (Y up). The near edge of the river is at about -310.
 // The whole group, from the star lights to the fringe, fits on the lower lawn.
 export const PICNIC_SITE={x:-6,y:-382,scale:.60} as const;
@@ -16,20 +22,21 @@ export const signsVisible=(y:number,zoom:number)=>y+143*zoom<250;
 export const hostVisible=(y:number,zoom:number)=>y+169*zoom<250&&!picnicVisible(y,zoom);
 interface XY {x:number;y:number}
 export type Site=number|'shop'|'stock'|'host'|'picnic'|'trellis'|'lantern'|'pup'|'frog'|'pot'|null;
-function project(stepX:number,stepY:number,top:number,large:boolean){
+function project(side:3|4|5,stepX:number,stepY:number,top:number){
     const cells:XY[]=[];
-    slots.forEach((ids,row)=>ids.forEach((id,col)=>{
-        cells[id]={x:(col-row)*stepX,y:top-(col+row)*stepY};
-    }));
-    // Keep all nine beds at their original spacing until the player actually
-    // expands. The next deed is a sign on the SE lawn, not an offscreen bed.
-    if(!large)cells[9]={x:2*stepX,y:top-4*stepY};
-    return {cells,large,half:stepX-4,rise:stepY-3};
+    for(let row=0;row<side;row++)for(let col=0;col<side;col++){
+        cells[slots[row][col]]={x:(col-row)*stepX,y:top-(col+row)*stepY};
+    }
+    // Keep the old spacing until purchase. The second deed sits on the upper
+    // lawn, clear of the walking companions and the path to the bridge.
+    if(side===3)cells[9]={x:2*stepX,y:top-4*stepY};
+    if(side===4)cells[16]={x:3*stepX,y:top-stepY};
+    const order=cells.map((_,i)=>i).sort((a,b)=>cells[b].y-cells[a].y||cells[a].x-cells[b].x);
+    return {cells,order,side,large:side>3,front:slots[side-1][side-1],half:stepX-4,rise:stepY-3};
 }
 export type FieldGrid=ReturnType<typeof project>;
-const garden=project(62,38,48,false),orchard=project(47,33,54,true);
-export const PAINT_ORDER=orchard.cells.map((_,i)=>i).sort((a,b)=>
-    orchard.cells[b].y-orchard.cells[a].y||orchard.cells[a].x-orchard.cells[b].x);
+const garden=project(3,62,38,48),orchard=project(4,47,33,54),estate=project(5,37,26,54);
+export const PAINT_ORDER=estate.order;
 const limit=(n:number,b:number)=>Math.min(b,Math.max(-b,n));
 
 export class FarmLens {
@@ -49,20 +56,20 @@ export class FarmLens {
     private grab:XY|null=null;
     private anchor={x:0,y:0};
     moved=false;
-    get grid(){return this.count>9?orchard:garden;}
+    get grid(){return this.count>16?estate:this.count>9?orchard:garden;}
     center(i:number):XY{
         const a=this.grid.cells[i];
         return {x:this.x+a.x*this.zoom,y:this.y+a.y*this.zoom};
     }
     setCount(count:number){
-        const expanding=this.count===9&&count===10;
+        const previous=this.count;
         const old=this.grid;
         this.count=count;
         if(this.grid===old)return;
         this.clear();
-        if(expanding){
+        if(count===previous+1){
             // Pin the new bed to the old deed while keeping the front corner in view.
-            const a=old.cells[9],b=this.grid.cells[9];
+            const a=old.cells[previous],b=this.grid.cells[previous];
             this.scroll(this.x+(a.x-b.x)*this.zoom,this.y+(a.y-b.y)*this.zoom);
         }else this.reset();
     }
@@ -76,7 +83,7 @@ export class FarmLens {
     private scroll(x:number,y:number){
         this.x=limit(x,this.zoom===1?72:128);
         // Keep the front corner and its marker above the context actions and guest controls.
-        const grid=this.grid,tip=grid.cells[grid.large?12:8].y-grid.rise-6;
+        const grid=this.grid,tip=grid.cells[grid.front].y-grid.rise-6;
         this.y=Math.max(-46,-189-tip*this.zoom,Math.min(y,275*this.zoom));
     }
     start(p:XY){
@@ -92,14 +99,17 @@ export class FarmLens {
     clear(){this.grab=null;this.moved=false;}
     at(p:XY,foreground?:(i:number,x:number,y:number)=>boolean):Site{
         const x=(p.x-this.x)/this.zoom,y=(p.y-this.y)/this.zoom;
-        const {cells,half,rise}=this.grid;
+        const {cells,half,rise,order,side}=this.grid;
         // Resolve the frontmost painted object first, including any part
         // of a crop that protrudes into another diamond. Skip unowned meadow.
-        for(let k=PAINT_ORDER.length-1;k>=0;k--){
-            const i=PAINT_ORDER[k];
+        for(let k=order.length-1;k>=0;k--){
+            const i=order[k];
             if(i>this.count)continue;
             const dx=x-cells[i].x,dy=y-cells[i].y;
             if(Math.abs(dx)/half+Math.abs(dy)/rise<=1)return i;
+            // At 5×5 the shortest centre spacing is just over 45. Fill in a
+            // 44-unit touch circle while keeping each shared edge unclaimed.
+            if(side===5&&dx*dx+dy*dy<=22*22+1e-8)return i;
             if(i<this.count&&Math.abs(dx)<half&&dy>0&&dy<48&&foreground?.(i,dx,dy))return i;
         }
         if(this.picnicStage!==null&&picnicVisible(this.y,this.zoom)&&p.y> -298){

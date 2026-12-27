@@ -19,7 +19,7 @@ export class FarmScene {
     private readonly painted:{plant:Farm['plots'][number],at:number}[]=[];
     private readonly foreground=(i:number,x:number,y:number)=>{
         const tile=this.painted[i];
-        return !!tile?.plant&&hitsCrop(x,y,tile.plant,tile.at,this.lens.grid.large);
+        return !!tile?.plant&&hitsCrop(x,y,tile.plant,tile.at,this.lens.grid.side);
     };
     at(p:{x:number;y:number}){
         const hit=this.lens.at(p,this.foreground);
@@ -67,6 +67,7 @@ export class FarmScene {
         for(const i of PAINT_ORDER){
             const n=uiNode(this.fieldLayer,'Furrow'+i);this.plots[i]=n.addComponent(Graphics);
         }
+        this.orderFields();
         for(let k=0;k<2;k++){
             const n=uiNode(world,'Butterfly'),g=n.addComponent(Graphics);
             for(const d of [-1,1]){
@@ -96,6 +97,10 @@ export class FarmScene {
         }
         this.shade=uiNode(parent,'DimValley');const dim=this.shade.addComponent(Graphics);
         dim.fillColor=paint('#102F29',121);dim.rect(-1200,-1400,2400,2800);dim.fill();
+    }
+    private orderFields(){
+        // The next deed can be on a different diagonal from the bed it buys.
+        this.lens.grid.order.forEach((i,k)=>this.plots[i].node.setSiblingIndex(k));
     }
     load(){this.landscape.mount(this.world);}
     dispose(){this.clearFeedback();this.landscape.dispose();}
@@ -135,27 +140,27 @@ export class FarmScene {
         const old=this.lens.grid;
         this.lens.setCount(f.plots.length);
         const grid=this.lens.grid;
-        if(old!==grid){this.clearFeedback();this.position();}
+        if(old!==grid){this.clearFeedback();this.position();this.orderFields();}
         this.selection=open?selected:-1;
-        this.focus.setScale(grid.half/46,1,1);
+        this.focus.setScale(grid.half/46,grid.side===5?.8:1,1);
         this.press(-1);
         this.visiting=!!visitor;
         this.guide.active=!shop&&hostVisible(this.lens.y,this.lens.zoom);
         this.signs.forEach(n=>n.active=!visitor&&!shop&&signsVisible(this.lens.y,this.lens.zoom));
         this.people.forEach((n,i)=>n.active=i===who);
-        if(!open){this.clearFeedback();return;}
+        if(!open){this.clearFeedback();if(old===grid)return;}
         for(const i of PAINT_ORDER){
             const p=f.plots[i],taken=!!(visitor&&p&&(p.taken.includes(visitor)||p.taken.length>=2||now<f.dogUntil));
             const growth=p?(now>=p.end?10:Math.floor((now-p.start)/Math.max(1,p.end-p.start)*9)):0;
             const focused=selected===i||targets.includes(i);
             const next=i===f.plots.length&&!visitor;
             const node=this.plots[i].node;
-            node.active=grid.large||i<9||next;
+            node.active=i<grid.side*grid.side||next;
             if(!node.active)continue;
             const pos=grid.cells[i];
             node.setPosition(pos.x,pos.y);
             const available=next&&f.level>=areaLevel(i);
-            const key=[grid.large,next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
+            const key=[grid.side,next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
             if(this.keys[i]===key)continue;
             this.painted[i]={plant:p??null,at:now};
             const g=this.plots[i];g.clear();plot(g,i,p,now,focused,taken,next,available,grid);this.keys[i]=key;

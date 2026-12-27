@@ -37,7 +37,7 @@ function mound(g:Graphics,y:number,w:number,h:number,c:string,alpha=255){
     g.close();g.fill();
 }
 function ridges(g:Graphics,index:number,w:number,h:number,wet:boolean){
-    const small=w<50,rows=small?4:5;
+    const small=w<50,rows=w<40?3:small?4:5;
     const dark=wet?'#51291D':'#8F411C',mid=wet?'#80432D':'#C97035';
     for(let row=0;row<rows;row++){
         const t=(row-(rows-1)/2)*.79/(rows-1);
@@ -53,7 +53,7 @@ function ridges(g:Graphics,index:number,w:number,h:number,wet:boolean){
             g.quadraticCurveTo(a+u+7,y-v-4,a+u-3,y-v-4);
             g.quadraticCurveTo(a+Math.sin(phase)*2,y-6,a-u-3,y+v-3);g.fill();
         }
-        const pieces=small?5:6;
+        const pieces=w<40?4:small?5:6;
         for(let k=0;k<pieces;k++){
             const r=phase+k*2.63,u=(k/(pieces-1)-.5)*.66+.02*Math.sin(r);
             const x=a+w*u,y=b-h*u+Math.sin(r*3)*1.1;
@@ -121,8 +121,9 @@ export function plot(g:Graphics,i:number,p:Plant|null|undefined,now:number,selec
             fillBox(g,x,0,5,10,1,'#976131');oval(g,x,5,3,1.7,'#FFE8AD');
         }
         oval(g,2,-15,14,4,'#658325',158);
-        fillBox(g,0,-7,7,18,2,'#974D20');fillBox(g,0,4,38,29,6,'#814621');
-        fillBox(g,0,6,36,26,5,'#FFDF88');
+        const board=grid.side===5?32:38;
+        fillBox(g,0,-7,7,18,2,'#974D20');fillBox(g,0,4,board,29,6,'#814621');
+        fillBox(g,0,6,board-2,26,5,'#FFDF88');
         if(available){
             dot(g,0,6,11,'#36844F');line(g,-7,6,7,6,3,milk);line(g,0,-1,0,13,3,milk);
         }else lock(g,0,6);
@@ -139,7 +140,7 @@ export function plot(g:Graphics,i:number,p:Plant|null|undefined,now:number,selec
     if(i%3!==1)tuft(-w+8,-6);
     if(i%3===1){tuft(w-9,-7);dot(g,w-8,0,2.6,milk);dot(g,w-8,0,1.1,'#F6A025');}
     if(!p)return;
-    cropCluster(g,0,0,p,now,grid.large);
+    cropCluster(g,0,0,p,now,grid.side);
     if(p.fed)for(let k=0;k<3;k++)dot(g,-w*.52+k*4,-6+2*(k%2),2,'#FFE790');
     if(now>=p.end)marker(g,0,13-h,unavailable?'taken':'ready');
     else{

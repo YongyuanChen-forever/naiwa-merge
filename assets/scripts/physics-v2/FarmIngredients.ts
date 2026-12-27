@@ -1,10 +1,17 @@
-import {CROPS,type Farm,type PicnicTask} from './FarmCore';
+import {CROPS,penOf,type Farm,type Meal,type PicnicTask} from './FarmCore';
 
 type Need=PicnicTask['needs'][number];
 type Step='stored'|'gather'|'growing'|'sow'|'space'|'locked';
 export interface Ingredient {
     i:number; qty:number; have:number;
     step:Step; slot:number; end:number;
+}
+
+type ProductNeed=Need&{have:number;end:number;step:'stored'|'collect'|'making'|'feed'|'adopt'};
+function productNeed(f:Farm,{i,qty}:Need,now:number):ProductNeed{
+    const {stock:have,readyAt:end,owned}=penOf(f,i);
+    const step=have>=qty?'stored':!owned?'adopt':!end?'feed':end>now?'making':'collect';
+    return {i,qty,have,end,step};
 }
 
 // Follow the crop already in the ground, independent of plot/depth order.
@@ -32,7 +39,7 @@ export function ingredient(f:Farm,{i,qty}:Need,now:number):Ingredient{
 // The next tap and the remaining wait answer two different questions.
 // A ripe carrot should be picked first, but cannot hide a missing strawberry.
 const priority:Record<Step,number>={gather:0,sow:1,growing:2,space:3,locked:4,stored:5};
-export function kitchenPlan(f:Farm,task:PicnicTask,now:number){
+export function kitchenPlan(f:Farm,task:PicnicTask&Pick<Meal,'products'>,now:number){
     const rows=task.needs.map(c=>ingredient(f,c,now));
     let next:Ingredient|undefined,waiting:Ingredient|undefined,plant:Ingredient|undefined;
     let unsown=0;
@@ -46,7 +53,12 @@ export function kitchenPlan(f:Farm,task:PicnicTask,now:number){
             if(!plant||CROPS[row.i].time>CROPS[plant.i].time)plant=row;
         }
     }
-    return {rows,next,waiting,plant,unsown};
+    // Pen indices and crop indices overlap. A ready egg still needs collecting
+    // before it can be served, and it must never route to the carrot field.
+    const products=(task.products??[]).map(p=>productNeed(f,p,now));
+    const nextProduct=products.find(p=>p.step==='collect')??products.find(p=>p.step==='feed')??
+        products.find(p=>p.step!=='stored');
+    return {rows,next,waiting,plant,unsown,products,nextProduct,ready:!next&&!nextProduct};
 }
 
 export function ingredientButton(item:Ingredient,now:number){

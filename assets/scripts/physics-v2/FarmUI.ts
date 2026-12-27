@@ -15,6 +15,8 @@ export interface FarmUI {
     play(a:Action):boolean;
     choose(crop:number,slot:number):void;
     findIngredient(crop:number,qty:number):void;
+    findProduct(i:number):void;
+    levels():void;
     cheer():void;
     face(index:number,x:number,y:number,scale:number):void;
     modal(y:number,h:number,close:()=>void):void;

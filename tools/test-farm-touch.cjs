@@ -854,7 +854,10 @@ async function ranchLocked({ page, hit, read }) {
     await hit('tab1');
     await hit('market-animals');
     await hit('market-animal-1');
-    assert.equal(await page.evaluate(() => farm().blocking), false, 'locked cow is not purchasable even with enough coins');
+    assert.equal(await page.evaluate(() => farm().dialog), 'levels');
+    assert.equal(await page.evaluate(() => farm().buttons.some(b => b.id === 'ranch-confirm')), false,
+        'locked cow is not purchasable even with enough coins');
+    await hit('levels-close');
     await hit('market-seeds');
     await hit('market-crop-0');
     await hit('market-cancel');
@@ -957,6 +960,146 @@ async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
     assert.equal(sold.ranch.revision, 8, 'each of the four actions per animal commits once');
 }
 
+async function ranchHills({ page, hit, read, button, hold, release }) {
+    const before = await read();
+    await hit('farm-levels');
+    await hit('levels-close');
+    assert.deepEqual(await read(), before);
+    await hit('sign-ranch');
+    await hit('ranch-zone-1');
+    await page.waitForFunction(() => farm().ranch.scene.ready);
+    await hit('ranch-pen-3');
+    await hit('levels-close');
+    assert.deepEqual(await read(), before, 'no spending or save upgrade when inspecting a locked sheep');
+    await hit('ranch-zone-0');
+    await hit('ranch-pen-0');
+    assert.equal((await read()).ranch.collected, 8);
+    await hit('ranch-zone-1');
+    for (const i of [2, 3]) {
+        const previous = await read();
+        await hit('ranch-action-' + i);
+        await hit('market-animal-' + i);
+        await hit('ranch-cancel');
+        assert.deepEqual(await read(), previous);
+        await page.evaluate(() => advance(400));
+        await hit('market-animal-' + i);
+        await hit('ranch-confirm');
+        assert.equal((await read()).ranch.version, 2);
+        assert.equal((await read()).coins, previous.coins - (i === 2 ? 95 : 160));
+    }
+    const position = () => page.evaluate(() => farm().ranch.scene.sprites.map(s => {
+        const a = s.node.parent;
+        return [a.position.x, a.position.y];
+    }));
+    const start = await position();
+    await page.waitForFunction(start => farm().ranch.scene.sprites.every((s, i) =>
+        Math.abs(s.node.parent.position.x - start[i][0]) > 6), start, { timeout: 9500 });
+    const moving = await position();
+    for (const i of [2, 3]) {
+        const where = await button('ranch-pen-' + i);
+        assert.ok(Math.abs(where[0] - moving[i - 2][0]) < 5, 'hit follows walking sprite');
+    }
+    for (const i of [2, 3]) {
+        await hold(await button('ranch-pen-' + i));
+        const still = await position();
+        await page.waitForTimeout(175);
+        assert.deepEqual(await position(), still, 'stop walking under the finger');
+        await release();
+        await hit('ranch-confirm');
+    }
+    assert.equal((await read()).ranch.collected, 8);
+    await page.evaluate(() => advance(301000));
+    await hit('ranch-zone-0');
+    await hit('tab0');
+    await hit('sign-ranch');
+    await button('ranch-pen-2'); // ripe duck egg on the sign must take us to that paddock.
+    await hit('tab2');
+    await hit('stock-products-2');
+    for (const i of [2, 3]) await hit('ranch-pen-' + i);
+    const after = await read();
+    assert.deepEqual(after.ranch.pens.map(p => p.stock), [1, 0, 1, 1]);
+    assert.equal(after.ranch.collected, 10);
+    await hit('ranch-product-3');
+    await hit('ranch-confirm');
+    assert.equal((await read()).coins, after.coins + 32);
+}
+
+async function ranchMenu({ page, hit, read, button }) {
+    const before = await read();
+    await hit('sign-meals');
+    await hit('meals-take-2');
+    assert.equal((await read()).yard.pick, 2);
+    await hit('meal-product-0');
+    await hit('ranch-pen-0');
+    await button('ranch-menu-0');
+    await hit('ranch-product-1');
+    await hit('ranch-confirm');
+    const held = await read();
+    assert.equal(held.coins, before.coins + 18);
+    assert.deepEqual(held.ranch.pens.map(p => p.stock), [1, 1]);
+    await hit('ranch-menu-1');
+    await hit('meals-serve');
+    const served = await read();
+    assert.deepEqual(served.ranch.pens.map(p => p.stock), [0, 0]);
+    assert.equal(served.yard.done, true);
+    assert.equal(served.coins, held.coins + 66);
+    assert.equal(served.ranch.collected, 1, 'no XP inferred from legacy stock, sale or recipe');
+}
+
+async function ranchConflict({ page, read, hit, button, drag }) {
+    await hit('sign-meals');
+    const [x, y] = await button('meals-take-2');
+    await drag([x,y]);
+    await drag([x - 29,y - 11]);
+    await button('meals-serve');
+    const accepted = await read();
+    assert.equal(accepted.yard.done, false);
+    await hit('meals-serve');
+    await hit('delivery-cancel');
+    assert.deepEqual(await read(), accepted);
+    await hit('tab2');
+    await hit('stock-order');
+    await hit('delivery-cancel');
+    assert.deepEqual(await read(), accepted);
+    await hit('stock-order');
+    await hit('delivery-proceed');
+    assert.equal((await read()).stock[1], 1);
+    assert.equal((await read()).ranch.pens[0].stock, 1);
+    await page.waitForFunction(() => !farm().touring);
+    await hit('tab0'); await hit('sign-meals');
+    await button('meal-item-1');
+    assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'meals-serve')));
+}
+
+async function expandEstate({ page, read, hit, go, field, button }) {
+    const before = await read();
+    for (let n = 16; n < 25; n++) {
+        await hit('lens-reset');
+        // The next deed can be under the previous purchase button. A second
+        // tap in the double-tap guard must not implicitly open or buy it.
+        await page.evaluate(() => advance(400));
+        const marker = await field(n);
+        await go(n);
+        const yes = await button('expand-' + n);
+        assert.ok(Math.abs(yes[1] - marker[1]) > 55, 'paid action clears the original tap');
+        await hit('expand-' + n);
+        const f = await read();
+        assert.equal(f.plots.length, n + 1);
+        assert.equal(f.coins, before.coins - (n - 15) * (n + 6) / 2 * 55);
+        assert.deepEqual(f.plots.slice(0, 16), before.plots);
+        const pos = await field(n);
+        assert.ok(Math.hypot(marker[0] - pos[0], marker[1] - pos[1]) < 2, 'deed stays under finger');
+    }
+    assert.equal(await page.evaluate(() => farm().scene.lens.grid.side), 5);
+    await page.evaluate(() => advance(400));
+    await go(24);
+    await hit('seed-pick-0');
+    await page.evaluate(() => advance(400));
+    assert.equal((await read()).plots[24].crop, 0);
+    await go(24);
+    assert.equal((await read()).plots[24].wet, true);
+}
+
 async function main() {
     assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
         'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
@@ -970,6 +1113,16 @@ async function main() {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
         const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
         const item = (crop, ms) => ({ ...sprout(), crop, start: epoch - 70000, end: epoch + ms });
+        const pens = [{ owned: true, readyAt: epoch - 5000, stock: 0 }, { owned: true, readyAt: 0, stock: 0 }];
+        await exercise(browser, origin, 320, 568, save(9, { level: 3, coins: 274, stock: [4, 5, 2, 3, 0, 0],
+            ranch: { version: 1, at: epoch, revision: 17, collected: 7, pens } }), ranchHills);
+        await exercise(browser, origin, 390, 844, save(9, { level: 3, ranch: { version: 1, at: epoch,
+            revision: 7, pens: [pens[0], { ...pens[1], stock: 2 }] } }), ranchMenu);
+        await exercise(browser, origin, 320, 568, save(9, { orders: 1, picnic: 1, ticket: {id: 1, i: 1, qty: 4, price: 37},
+            stock: [2, 5, 0, 0, 0, 0], ranch: {version: 1, at: epoch, revision: 3,
+                pens: [{...pens[1], stock: 1}, {...pens[1], owned: false}]} }), ranchConflict);
+        await exercise(browser, origin, 320, 568, save(16, { level: 20, coins: 7425,
+            plots: [item(0, 100000), ...Array(15).fill(null)] }), expandEstate);
         await exercise(browser, origin, 320, 568, save(6, {}), crossBridge);
         await exercise(browser, origin, 430, 932, save(16, { ...picnic, level: 11 }), crossBridge);
         await exercise(browser, origin, 320, 568, save(9, { ...picnic, stock: [2, 0, 0, 0, 0, 0], bags: 0 }), inventoryClarity);

@@ -24,8 +24,8 @@ function current(name) {
     return loaded;
 }
 const { act, makeFarm, CROPS, MAX_FIELDS, INITIAL_FIELDS, MAX_SEED_BUY, DOG_COST, DOG_DURATION, BAG_COST,
-    LIVESTOCK, penOf, spareFeed, ranchQuote,
-    areaLevel, areaCost, feedAdvance, order, reservedStock, extraValue, saleQuote, dailyMenu, dayOf, yieldOf } = current('FarmCore');
+    LIVESTOCK, penOf, spareFeed, ranchQuote, husbandry, reservedProduct, sellableProduct,
+    areaLevel, areaCost, feedAdvance, order, deliveryImpact, reservedStock, extraValue, saleQuote, dailyMenu, dayOf, yieldOf } = current('FarmCore');
 const { FarmBook, validFarm, teaOf } = current('FarmBook');
 const { FARM_ORIGIN } = current('FarmOnline');
 console.log('Save store:', store);
@@ -63,7 +63,7 @@ function fixture(edit) {
 }
 
 function ranch(f, type, slot = 0, now = T) {
-    const animal = LIVESTOCK[slot], qty = penOf(f, slot).stock;
+    const animal = LIVESTOCK[slot], qty = sellableProduct(f, slot, now);
     const terms = type === 'adopt' ? { cost: animal.cost } : type === 'feedAnimal' ? { qty: 1 } :
         type === 'sellProduct' ? { qty, cost: animal.sell * qty } : {};
     return { type, slot, quote: ranchQuote(f, slot, now), ...terms };
@@ -75,7 +75,7 @@ test('a legacy visit and rejected purchases do not initialize the ranch or charg
     assert.deepEqual(penOf(f, 0), { owned: false, readyAt: 0, stock: 0 });
     assert.equal(spareFeed(f, 0, T), 0);
     assert.equal(f.ranch, undefined);
-    for (const slot of [-1, 0.5, 2, '0', undefined]) denied(f, { ...hen, slot }, /牧场动物/);
+    for (const slot of [-1, 0.5, 4, '0', undefined]) denied(f, { ...hen, slot }, /牧场动物/);
     denied(f, { ...hen, quote: undefined }, /更新/);
     denied(f, { ...hen, slot: 1 }, /更新/);
     denied(f, ranch(f, 'adopt', 1), /解锁/);
@@ -215,6 +215,8 @@ test('malformed and unknown ranch records cannot be cleared or overwritten', () 
         f => f.ranch = null, f => f.ranch.version++, f => f.ranch.at = -1, f => f.ranch.revision = 0,
         f => f.ranch.pens.pop(), f => f.ranch.pens[1].stock++, f => f.ranch.pens[0].owned = false,
         f => f.ranch.pens[0].stock = 0.5, f => f.ranch.pens[0].readyAt = T+60001,
+        f => f.ranch.collected = -1, f => f.ranch.collected = 1.5, f => f.ranch.collected = 3,
+        f => f.ranch.pens.push({ owned: false, readyAt: 0, stock: 0 }),
         f => { f.ranch.revision = 2; f.ranch.pens[1].owned = true; },
     ]) {
         const payload = JSON.parse(saved);
@@ -229,7 +231,248 @@ test('malformed and unknown ranch records cannot be cleared or overwritten', () 
     }
 });
 
+function raise(f, i, n, now = T) {
+    for (let j = 0; j < n; j++) {
+        const before = husbandry(f);
+        act(f, ranch(f, 'feedAnimal', i, now), now);
+        assert.deepEqual(husbandry(f), before);
+        now += LIVESTOCK[i].time * 1000;
+        const collect = ranch(f, 'collectAnimal', i, now);
+        denied(f, collect, /还没有/, now - 1);
+        act(f, collect, now);
+        denied(f, collect, /更新/, now);
+        assert.ok(validFarm(f));
+    }
+    return now;
+}
+
+test('husbandry advances only on collection; each new animal requires both tracks', () => {
+    const f = makeFarm(T);
+    f.coins = 500; f.stock.fill(20);
+    act(f, ranch(f, 'adopt'), T);
+    assert.deepEqual(husbandry(f), { level: 1, xp: 0, need: 3 });
+    let now = raise(f, 0, 2);
+    assert.deepEqual(husbandry(f), { level: 1, xp: 2, need: 3 });
+    act(f, ranch(f, 'sellProduct'), now);
+    assert.deepEqual(husbandry(f), { level: 1, xp: 2, need: 3 });
+    assert.deepEqual([f.level, f.xp], [1, 0]);
+    denied(f, ranch(f, 'adopt', 2), /种植/, now);
+    f.level = 2;
+    denied(f, ranch(f, 'adopt', 2), /畜牧/, now);
+    now = raise(f, 0, 1, now);
+    assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 5 });
+    const adopt = ranch(f, 'adopt', 2, now);
+    denied(f, { ...adopt, cost: 94 }, /价格/, now);
+    denied(f, ranch(f, 'feedAnimal', 2), /购买/, now);
+    assert.equal(f.ranch.version, 1);
+    act(f, adopt, now);
+    assert.deepEqual([f.coins, f.ranch.version, f.ranch.pens.length], [401, 2, 4]);
+    now = raise(f, 2, 4, now);
+    assert.deepEqual(husbandry(f), { level: 2, xp: 4, need: 5 });
+    denied(f, ranch(f, 'adopt', 3), /种植/, now);
+    f.level = 3;
+    denied(f, ranch(f, 'adopt', 3), /畜牧/, now);
+    now = raise(f, 2, 1, now);
+    assert.deepEqual(husbandry(f), { level: 3, xp: 0, need: 7 });
+    assert.equal(now, T + 3*60000 + 5*120000);
+    assert.deepEqual([f.stock[1], penOf(f, 2).stock], [15, 5]);
+    assert.match(act(f, ranch(f, 'sellProduct', 2), now), /鸭蛋/);
+    act(f, ranch(f, 'adopt', 3), now);
+    const woolAt = raise(f, 3, 1, now);
+    assert.equal(woolAt, now + 300000);
+    assert.match(act(f, ranch(f, 'sellProduct', 3), woolAt), /羊毛/);
+    assert.deepEqual([f.stock[3], f.coins, f.level, f.xp], [19, 401+60-160+32, 3, 0]);
+    assert.deepEqual(husbandry(f), { level: 3, xp: 1, need: 7 });
+    assert.ok(validFarm(f));
+});
+
+test('a two-pen save keeps legacy stock, active timers and revision until a successful fourth-slot adoption', () => {
+    const p = fixture(f => {
+        f.level = 3; f.xp = 19; f.coins = 160; f.stock[0] = 12;
+        f.ranch = { version: 1, revision: 35, at: T, pens: [
+            { owned: true, readyAt: 0, stock: 4 }, { owned: true, readyAt: T+180000, stock: 3 },
+        ] };
+    });
+    const raw = p.raw, book = new FarmBook(p, T);
+    assert.equal(book.issue, undefined);
+    assert.deepEqual(husbandry(book.data.self), { level: 1, xp: 0, need: 3 });
+    assert.match(book.play(ranch(book.data.self, 'adopt', 2), T), /畜牧/);
+    assert.deepEqual([p.writes, p.raw], [0, raw]);
+    let now = T;
+    for (let i = 0; i < 8; i++) {
+        book.play(ranch(book.data.self, 'feedAnimal', 0, now), now);
+        now += 60000;
+        book.play(ranch(book.data.self, 'collectAnimal', 0, now), now);
+    }
+    const old = new FarmBook(p, now).data.self;
+    assert.deepEqual([old.ranch.version, old.ranch.pens.length, old.ranch.revision, old.ranch.collected], [1, 2, 51, 8]);
+    const sheep = ranch(old, 'adopt', 3, now);
+    assert.match(book.play({ ...sheep, cost: 1 }, now), /价格/);
+    assert.deepEqual(book.data.self, old);
+    p.fault = 'reject';
+    book.play(sheep, now);
+    assert.equal(book.issue, 'save-failed');
+    assert.deepEqual(new FarmBook(p, now).data.self, old);
+    p.fault = '';
+    book.retry();
+    assert.match(book.play(sheep, now), /更新/);
+    const f = new FarmBook(p, now).data.self;
+    assert.deepEqual([f.level, f.xp, f.coins, f.ranch.version, f.ranch.revision], [3, 19, 0, 2, 52]);
+    assert.deepEqual(f.ranch.pens.slice(0, 2), old.ranch.pens);
+    assert.deepEqual(f.ranch.pens.map(v => v.owned), [true, true, false, true]);
+    for (const edit of [
+        r => r.version = 1, r => r.pens.pop(), r => r.collected = 7,
+        r => r.pens[3].owned = false, r => r.collected = 999, r => delete r.collected,
+    ]) {
+        const bad = structuredClone(f);
+        edit(bad.ranch);
+        assert.equal(validFarm(bad), false);
+    }
+});
+
+function kitchen(slots) {
+    const f = makeFarm(T);
+    f.level = 2; f.coins = 300; f.stock.fill(10);
+    for (const i of slots) act(f, ranch(f, 'adopt', i), T);
+    return f;
+}
+const take = (f, now = T, i = 2) => ({ type: 'takeMeal', slot: dayOf(now), crop: dailyMenu(f, now).choices[i].id });
+
+test('the bonus meal preserves both original options and freezes at acceptance across upgrades', () => {
+    const novice = makeFarm(T);
+    assert.equal(dailyMenu(novice, T).choices.length, 2);
+    denied(novice, { type: 'takeMeal', slot: dayOf(T), crop: 8 }, /重新查看/);
+    act(novice, take(novice, T, 1), T);
+    const accepted = dailyMenu(novice, T);
+    act(novice, ranch(novice, 'adopt'), T);
+    assert.deepEqual(dailyMenu(novice, T), accepted, 'two-choice legacy order stays unchanged');
+    assert.equal(dailyMenu(novice, midnight).choices[2].id, 6);
+    const base = kitchen([]), both = kitchen([0, 1]);
+    const rotation = [];
+    for (let i = 0; i < 4; i++) {
+        const now = T + i * 86400000, menu = dailyMenu(both, now);
+        assert.deepEqual(menu.choices.slice(0, 2), dailyMenu(base, now).choices);
+        rotation.push(menu.choices[2].id);
+    }
+    assert.deepEqual(rotation, [8, 7, 8, 6]);
+    for (const i of [0, 1]) {
+        const f = kitchen([i]), a = take(f);
+        assert.equal(a.crop, i+6);
+        act(f, a, T);
+        const frozen = dailyMenu(f, T);
+        assert.equal(frozen.pick, 2);
+        assert.deepEqual(frozen.choices[2].needs, [{ i: i+1, qty: 2 }]);
+        assert.deepEqual(frozen.choices[2].products, [{ i, qty: 1 }]);
+        assert.equal(reservedProduct(f, i, T), 1);
+        assert.equal(sellableProduct(f, i, T), 0);
+        assert.equal(reservedStock(f, T)[i+1], 2);
+        f.level = 5;
+        act(f, ranch(f, 'adopt', 1-i), T);
+        assert.deepEqual(dailyMenu(f, T), frozen);
+        assert.ok(validFarm(f));
+        const serve = { ...a, type: 'serveMeal' };
+        denied(f, serve, /还不够/);
+        const now = raise(f, i, 1);
+        f.stock[i+1] = 1;
+        denied(f, serve, /还不够/, now);
+        f.stock[i+1] = 3;
+        act(f, serve, now);
+        assert.deepEqual([f.stock[i+1], penOf(f, i).stock, f.yard.made], [1, 0, 1]);
+        assert.deepEqual(dailyMenu(f, now), { ...frozen, done: true });
+        assert.ok(validFarm(f));
+    }
+});
+
+test('egg and milk reservations protect sale quantities, reject stale quotes and expire at Beijing midnight', () => {
+    const f = kitchen([0, 1]);
+    const now = raise(f, 1, 2, raise(f, 0, 2));
+    const early = ranch(f, 'sellProduct', 0, now), a = take(f, now);
+    const serve = { ...a, type: 'serveMeal' };
+    denied(f, a, /校准/, now-1);
+    denied(f, serve, /先接/, now);
+    act(f, a, now);
+    denied(f, early, /更新/, now);
+    denied(f, serve, /校准/, now-1);
+    denied(f, serve, /日期/, midnight);
+    const next = structuredClone(f);
+    for (const i of [0, 1]) {
+        assert.deepEqual([reservedProduct(f, i, T-86400000), reservedProduct(f, i, now), sellableProduct(f, i, now)], [1, 1, 1]);
+        const sale = ranch(f, 'sellProduct', i, now);
+        denied(f, { ...sale, qty: 2, cost: 2*sale.cost }, /更新/, now);
+        denied(f, sale, /更新/, midnight);
+        act(f, sale, now);
+        assert.deepEqual([penOf(f, i).stock, sellableProduct(f, i, now)], [1, 0]);
+        denied(f, ranch(f, 'sellProduct', i, now), /更新/, now);
+        assert.deepEqual([reservedProduct(next, i, midnight), sellableProduct(next, i, midnight)], [0, 2]);
+        act(next, ranch(next, 'sellProduct', i, midnight), midnight);
+    }
+    assert.ok(dailyMenu(next, now).blocked);
+    denied(next, serve, /校准/, now);
+    const before = f.coins;
+    act(f, serve, now);
+    assert.deepEqual([f.coins-before, f.xp, f.yard.made, f.ranch.collected], [66, 16, 1, 4]);
+    assert.deepEqual(f.ranch.pens.map(p => p.stock), [0, 0]);
+    denied(f, serve, /已完成/, now);
+    assert.ok(validFarm(f));
+});
+
+test('malformed bonus orders and missing second ingredients cannot debit the first product', () => {
+    const f = kitchen([0, 1]), a = take(f);
+    act(f, a, T);
+    const now = raise(f, 0, 1);
+    denied(f, { ...a, type: 'serveMeal' }, /牛奶/, now);
+    for (const edit of [
+        y => delete y.sources, y => y.sources = null, y => y.sources = 4, y => y.sources = 1.5,
+        y => y.rank = 1, y => y.pick = 3, y => { y.pick = -1; y.rank = 0; },
+    ]) {
+        const bad = structuredClone(f);
+        edit(bad.yard);
+        assert.equal(validFarm(bad), false);
+    }
+    const orphan = structuredClone(f);
+    orphan.ranch.pens[1].owned = false;
+    assert.equal(validFarm(orphan), false);
+});
+
+test('a new duck cannot eat reserved tomatoes; a meal level bonus cannot overflow the wallet', () => {
+    const f = kitchen([0]);
+    f.stock[1] = 2;
+    const now = raise(f, 0, 3), a = take(f, now), serve = { ...a, type: 'serveMeal' };
+    act(f, a, now+100);
+    denied(f, serve, /校准/, now+99);
+    act(f, ranch(f, 'adopt', 2, now+100), now+100);
+    assert.equal(spareFeed(f, 2, now+100), 0);
+    denied(f, ranch(f, 'feedAnimal', 2, now+100), /没有多余/, now+100);
+    f.xp = 35;
+    f.coins = Number.MAX_SAFE_INTEGER - 46;
+    denied(f, serve, /超出/, now+100);
+    f.coins -= 10;
+    act(f, serve, now+100);
+    assert.deepEqual([f.coins, f.level, f.xp, f.stock[1], penOf(f, 0).stock], [Number.MAX_SAFE_INTEGER, 3, 11, 0, 2]);
+    assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 5 });
+    assert.ok(validFarm(f));
+});
+
 for (const fault of ['reject', 'uncertain']) {
+    test('an egg and milk meal survives ' + fault + ' without replaying consumption or rewards', () => {
+        const ready = kitchen([0, 1]), now = raise(ready, 1, 1, raise(ready, 0, 1));
+        const a = take(ready, now), serve = { ...a, type: 'serveMeal' };
+        act(ready, a, now);
+        const p = fixture(f => Object.assign(f, ready)), book = new FarmBook(p, now);
+        p.fault = fault;
+        book.play(serve, now);
+        assert.equal(book.issue, 'save-failed');
+        assert.match(book.play(serve, now), /恢复存档/);
+        p.fault = '';
+        book.retry();
+        assert.match(book.play(serve, now), /已完成/);
+        const saved = new FarmBook(p, now).data.self;
+        assert.deepEqual([saved.coins, saved.xp, saved.yard.made, saved.ranch.revision], [ready.coins+66, 16, 1, 8]);
+        assert.deepEqual(saved.ranch.pens.map(p => p.stock), [0, 0]);
+        assert.equal(saved.ranch.collected, 2);
+        assert.equal(p.writes, fault === 'reject' ? 2 : 1);
+    });
+
     test('ranch recovery after ' + fault + ' persists the original feeding and credits a sale once', () => {
         const p = fixture(f => { f.stock[0] = 4; });
         const book = new FarmBook(p, T);
@@ -444,14 +687,16 @@ test('different confirmed sales respect the scope shown, even with reserved picn
     assert.ok(f.stock.every(n => n === 0));
 });
 
-test('six starter plots expand to sixteen with the original level and cost curves, never a seventeenth', () => {
+test('six starter plots expand to twenty-five along the original level and cost curves, never a twenty-sixth', () => {
     const f = makeFarm(T);
-    assert.deepEqual([f.plots.length, INITIAL_FIELDS, MAX_FIELDS], [6, 6, 16]);
+    assert.deepEqual([f.plots.length, INITIAL_FIELDS, MAX_FIELDS], [6, 6, 25]);
     assert.equal(validFarm({ ...f, plots: Array(5).fill(null) }), false);
-    for (const [idx, cost] of [55, 110, 165, 220, 275, 330, 385, 440, 495, 550].entries()) {
+    for (const [idx, cost] of [55, 110, 165, 220, 275, 330, 385, 440, 495, 550,
+        605, 660, 715, 770, 825, 880, 935, 990, 1045].entries()) {
         const n = f.plots.length, action = expand(n);
         assert.deepEqual([areaLevel(n), areaCost(n)], [idx + 2, cost]);
         denied(f, action, /升到/);
+        if (n >= 16) assert.equal(validFarm({ ...f, plots: [...f.plots, null] }), false);
         f.level++;
         f.coins = cost - 1;
         denied(f, action, /金币不足/);
@@ -464,9 +709,9 @@ test('six starter plots expand to sixteen with the original level and cost curve
     }
     f.level = 50;
     f.coins = 9999;
-    denied(f, expand(16), /全部开垦/);
-    assert.equal(validFarm({ ...f, plots: Array(17).fill(null) }), false);
-    f.seeds[0] = 16;
+    denied(f, expand(25), /全部开垦/);
+    assert.equal(validFarm({ ...f, plots: Array(26).fill(null) }), false);
+    f.seeds[0] = 25;
     act(f, { type: 'sow', crop: 0 }, T);
     act(f, { type: 'irrigate' }, T);
     for (const [slot, p] of f.plots.entries()) {
@@ -474,14 +719,14 @@ test('six starter plots expand to sixteen with the original level and cost curve
         if (p.trouble) act(f, { type: p.trouble, slot }, T);
     }
     act(f, { type: 'reap' }, T + 25500);
-    // Six naturally clear plots yield 5 each and ten treated plots yield 6.
-    assert.deepEqual([f.picked, f.stock[0]], [16, 90]);
+    // Nine naturally clear plots yield 5 each and sixteen treated plots yield 6.
+    assert.deepEqual([f.picked, f.stock[0]], [25, 141]);
     assert.ok(f.plots.every(p => p === null));
 });
 
 function previousSave(n) {
     const { FarmBook: Previous } = require(legacy);
-    const p = fixture(f => { f.level = 11; f.coins = 5000; });
+    const p = fixture(f => { f.level = 20; f.coins = 11000; });
     const b = new Previous(p, T);
     while (b.data.self.plots.length < n) {
         const before = b.data.self.plots.length;
@@ -496,7 +741,7 @@ function previousSave(n) {
     return { p, old: b, Previous };
 }
 
-for (const [initial, limit] of [[6, 10], [9, 16]]) {
+for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
     test('read ' + initial + ' legacy slots in place, reopen and harvest slot ' + limit + ', block downgrade writes', () => {
         console.log('Downgrade check only:', legacy);
         const { p, old, Previous } = previousSave(initial), raw = p.raw;
@@ -532,7 +777,8 @@ for (const [initial, limit] of [[6, 10], [9, 16]]) {
 }
 
 test('invalid expanded saves and later schemas remain untouched, no reset or replacement', () => {
-    for (const [version, n, code] of [[1, 17, 'invalid-save'], [1, 5, 'invalid-save'], [2, 16, 'future-schema']]) {
+    for (const [version, n, code] of [[1, 17, 'invalid-save'], [1, 26, 'invalid-save'],
+        [1, 5, 'invalid-save'], [2, 16, 'future-schema']]) {
         const p = fixture(f => { f.plots = Array(n).fill(null); });
         const raw = p.raw = JSON.stringify({ ...JSON.parse(p.raw), schemaVersion: version });
         const b = new FarmBook(p, T);
@@ -604,10 +850,25 @@ test('expanded land paints once per bed, back to front, with the original 3 × 3
     assert.deepEqual(PAINT_ORDER.slice().sort((a, b) => a - b), Array.from(lens.grid.cells.keys()));
     const rows = [...new Set(PAINT_ORDER.map(i => lens.center(i).y))].map(y =>
         PAINT_ORDER.filter(i => lens.center(i).y === y));
-    assert.deepEqual(rows, [[0], [1,2], [3,4,5], [15,6,7,9], [14,8,10], [13,11], [12]]);
+    assert.deepEqual(rows, [[0], [1,2], [3,4,5], [15,6,7,9], [24,14,8,10,16], [23,13,11,17],
+        [22,12,18], [21,19], [20]]);
+    const edge = { x: -20, y: 50 };
+    assert.equal(lens.at(edge), 0);
+    assert.equal(lens.at(edge, i => i === 1), 1);
+    lens.setCount(16);
     const tip = { x: -27, y: 44 };
     assert.equal(lens.at(tip), 0);
     assert.equal(lens.at(tip, i => i === 1), 1);
+    lens.toggle();
+    drag(lens, -30, 70);
+    const deed = lens.center(16);
+    assert.equal(lens.at(deed), 16);
+    lens.setCount(17);
+    assert.equal(lens.zoom, 1.2);
+    assert.ok(Math.hypot(lens.center(16).x-deed.x, lens.center(16).y-deed.y) < 1e-8);
+    assert.equal(lens.at(deed), 16);
+    assert.equal(lens.at(lens.center(17)), 17);
+    assert.equal(lens.at(lens.center(18)), null);
 });
 
 function drag(lens, x, y) {
@@ -616,8 +877,8 @@ function drag(lens, x, y) {
     lens.clear();
 }
 function checkBeds(lens) {
-    const { cells, half, rise, large } = lens.grid;
-    const count = large ? MAX_FIELDS : 10;
+    const { cells, half, rise } = lens.grid;
+    const count = cells.length;
     for (let i = 0; i < count; i++) {
         const a = lens.center(i);
         const actual = i <= lens.count ? i : null;
@@ -651,8 +912,8 @@ for (let count = INITIAL_FIELDS; count <= MAX_FIELDS; count++) {
             assert.deepEqual([lens.x, lens.y], [-35, anchor+67]);
             checkBeds(lens);
             drag(lens, 66, -800);
-            const { cells, large, rise } = lens.grid;
-            assert.ok(lens.y + (cells[large ? 12 : 8].y - rise - 6) * zoom >= -189.01);
+            const { cells, front, rise } = lens.grid;
+            assert.ok(lens.y + (cells[front].y - rise - 6) * zoom >= -189.01);
             checkBeds(lens);
             lens.reset();
             assert.deepEqual([lens.count, lens.x, lens.y, lens.zoom], [count, 0, 0, 1]);
@@ -662,11 +923,11 @@ for (let count = INITIAL_FIELDS; count <= MAX_FIELDS; count++) {
 }
 
 test('each diamond accepts a 44-unit circle even at the front or sides', () => {
-    for (const count of [6, 9, 16]) for (const zoom of [1, 1.2]) for (let i = 0; i < count; i++) {
+    for (const count of [6, 9, 16, 17, 25]) for (const zoom of [1, 1.2]) for (let i = 0; i < count; i++) {
         const lens = new FarmLens();
         lens.setCount(count);
         if (zoom > 1) lens.toggle();
-        drag(lens, -48 * Math.sign(lens.center(i).x), 56 - lens.y);
+        drag(lens, -48 * Math.sign(lens.center(i).x), (count > 16 ? 57 : 56) - lens.y);
         const { x, y } = lens.center(i);
         assert.ok(Math.abs(x) + 22 <= 160 && Math.abs(y) + 22 <= 150);
         for (let angle = 0; angle < Math.PI * 2; angle += .04)
@@ -745,7 +1006,7 @@ test('buildings and picnic table follow the world camera independently of plot c
 
 test('river furniture follows each lens and never covers the blanket or fields', () => {
     const l = new FarmLens();
-    l.setCount(16);
+    l.setCount(MAX_FIELDS);
     l.picnicStage = 3;
     l.showYard(false);
     const at = (x, y) => l.at({ x: l.x + x * l.zoom, y: l.y + y * l.zoom });
@@ -760,7 +1021,7 @@ test('river furniture follows each lens and never covers the blanket or fields',
         assert.equal(at(104, -378), 'lantern');
         assert.equal(at(-75, -426), 'picnic');
         assert.equal(at(130, -321), null);
-        for (let i = 0; i < 16; i++) assert.equal(l.at(l.center(i)), i);
+        for (let i = 0; i < MAX_FIELDS; i++) assert.equal(l.at(l.center(i)), i);
     }
     l.reset();
     assert.equal(at(-116, -378), null, 'hidden under navigation');
@@ -768,6 +1029,26 @@ test('river furniture follows each lens and never covers the blanket or fields',
 });
 
 const { ingredient, ingredientButton, kitchenPlan } = current('FarmIngredients');
+
+test('the kitchen waits for actual milk and eggs despite abundant carrots and tomatoes', () => {
+    const f = kitchen([0, 1]), meal = dailyMenu(f, T).choices[2];
+    act(f, take(f), T);
+    const plan = now => kitchenPlan(f, meal, now);
+    assert.deepEqual(plan(T).rows, []);
+    assert.equal(plan(T).ready, false);
+    assert.equal(plan(T).nextProduct.step, 'feed');
+    for (const i of [0, 1]) act(f, ranch(f, 'feedAnimal', i), T);
+    assert.deepEqual(plan(T).products.map(p => p.step), ['making', 'making']);
+    assert.equal(plan(T+60000).nextProduct.step, 'collect');
+    act(f, ranch(f, 'collectAnimal'), T+60000);
+    assert.equal(plan(T+60000).nextProduct.i, 1);
+    assert.equal(plan(T+180000).ready, false);
+    act(f, ranch(f, 'collectAnimal', 1), T+180000);
+    const before = structuredClone(f);
+    assert.equal(plan(T+180000).ready, true);
+    assert.equal(plan(T+180000).nextProduct, undefined);
+    assert.deepEqual(f, before);
+});
 
 test('the earliest matching planting wins without sowing, charging, or mutating the farm', () => {
     const f = makeFarm(T);
@@ -791,20 +1072,20 @@ function sproutForKitchen(crop) {
 
 test('a missing ingredient still growing on the last plot never suggests buying more', () => {
     const f = makeFarm(T);
-    f.level = 11;
-    f.plots = Array(16).fill(null);
-    f.plots[15] = sproutForKitchen(3);
+    f.level = 20;
+    f.plots = Array(25).fill(null);
+    f.plots[24] = sproutForKitchen(3);
     const meal = { needs: [{ i: 3, qty: 3 }, { i: 0, qty: 2 }] };
     assert.equal(kitchenPlan(f, meal, T).next.step, 'sow');
     assert.equal(kitchenPlan(f, meal, T).next.i, 0);
     f.plots[7] = { ...sproutForKitchen(0), end: T };
     const mixed = kitchenPlan(f, meal, T);
     assert.equal(mixed.next.slot, 7);
-    assert.equal(mixed.waiting.slot, 15);
+    assert.equal(mixed.waiting.slot, 24);
     assert.equal(mixed.unsown, 0);
     assert.equal(kitchenPlan(f, meal, T + 5000).waiting, undefined);
     f.stock[0] = 2;
-    assert.equal(kitchenPlan(f, meal, T).next.slot, 15);
+    assert.equal(kitchenPlan(f, meal, T).next.slot, 24);
     f.stock[3] = 3;
     assert.equal(kitchenPlan(f, meal, T).next, undefined);
 });
@@ -823,4 +1104,23 @@ test('locked crops and full plots offer a real next step without spending anythi
     assert.equal(ingredientButton(wait, T + 400), '先去收获腾地');
     f.plots[1] = null;
     assert.equal(ingredient(f, corn, T).step, 'sow');
+});
+
+test('shared picnic and omelette compete only below six tomatoes, without double counting the first ticket', () => {
+    const f = kitchen([0]);
+    act(f, { type: 'order', slot: 0 }, T);
+    act(f, take(f), T);
+    for (const count of [4, 5, 6]) {
+        f.stock[1] = count;
+        assert.equal(reservedStock(f, T)[1], 6);
+        for (const kind of ['order', 'picnic', 'serveMeal']) {
+            const preview = deliveryImpact(f, kind, T);
+            assert.deepEqual(preview, count === 6 ? null : {
+                name: kind === 'serveMeal' ? '番茄炒蛋' : '野餐单',
+                names: [kind === 'serveMeal' ? '野餐单' : '番茄炒蛋'],
+                deficits: [{ i: 1, qty: 6 - count }],
+            });
+        }
+        assert.equal(deliveryImpact(f, 'order', midnight), null);
+    }
 });

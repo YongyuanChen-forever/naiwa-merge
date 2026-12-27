@@ -249,7 +249,7 @@ export class FarmMarket {
                 lock(ui,x+19,cy+.36*h,c.level);
             }
             ui.area(id,x,y+h*.5,105,h+28,()=>{
-                if(me.level<c.level){ui.tip(c.name+'种子 · 农场 '+c.level+' 级解锁');return;}
+                if(me.level<c.level){ui.tip(c.name+'种子 · 种植 '+c.level+' 级解锁');return;}
                 if(!picker){this.sheet={mode:'buy',crop,qty:1};return;}
                 if(this.sheet!==picker)return;
                 if(picker.slot>=0&&!me.seeds[crop])this.refill(picker.slot,crop);
@@ -389,7 +389,7 @@ export class FarmMarket {
                 action={type:'buy',crop,qty,cost};
                 button='购买 '+qty+' 颗 · '+cost+' 金币';
             }
-            if(c.level>me.level)blocked='农场 '+c.level+' 级解锁';
+            if(c.level>me.level)blocked='种植 '+c.level+' 级解锁';
         }
         ui.word(name,35,y+10,248,20,coffee);
         ui.word(detail,35,y-16,249,15,'#80502D',false);

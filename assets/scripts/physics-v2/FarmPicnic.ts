@@ -234,7 +234,9 @@ export class FarmPicnic {
         fillBox(g,0,0,312,208,2,'#BEEBE8');fillBox(g,0,-51,312,106,1,'#BEDF6B');
         this.photo.setPosition(0,tour?22:96);this.photo.setScale(1,1,1);this.photo.angle=0;
         this.cardDecor.set(styles);
-        this.portrait.refresh(stage,styles[0],styles[1]>=0||styles[2]>=0);
+        // The completed picnic shows today's plate. Preserve the original
+        // three milestone photos when replaying the first picnic.
+        this.portrait.refresh(stage,styles[0],styles[1]>=0||styles[2]>=0,!tour&&stage===3?served:-1);
         if(tour){
             this.message.string=['','奶兔铺好了桌布','奶狗带来了番茄','奶家伙伴，到齐啦！'][stage];
             this.stamp.string=['','第一篮萝卜  ·  1 / 3','河边的午餐  ·  2 / 3','我们的第一场野餐'][stage];

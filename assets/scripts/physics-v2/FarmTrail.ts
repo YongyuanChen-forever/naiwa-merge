@@ -108,16 +108,16 @@ export class FarmTrail {
     }
     tick(dt:number){
         if(!this.walking)return false;
-        const u=(this.elapsed+=dt)/.8;
+        const u=(this.elapsed+=Math.min(dt,.06))/1.35;
         if(u>=1){this.stop();return true;}
         const lead=.26,approach=u<lead;
         const step=approach?u/lead:(u-lead)/(1-lead)*(route.length-1);
         const i=Math.min(route.length-2,Math.floor(step)),f=step-i;
         const [a,b]=route[i],[c,d]=route[i+1];
-        const t=ease(f);
+        const t=approach?ease(f):mix(f,ease(f),.24);
         const x=approach?mix(this.fromX,a,t):mix(a,c,t);
         const y=approach?mix(this.fromY,b,t):mix(b,d,t);
-        const lift=4*f*(1-f),side=approach?1:-1;
+        const lift=4*f*(1-f),side=approach&&this.fromX>a?1:-1;
         this.walker.setPosition(x,y);
         this.feet.setScale(1-lift*.22,1-lift*.34,1);
         this.body.angle=side*lift*(i%2?4:8);

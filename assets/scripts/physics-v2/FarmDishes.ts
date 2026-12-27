@@ -1,7 +1,8 @@
 import type {Graphics} from 'cc';
-import {paint,fillBox} from '../render/UIPrimitives';
+import {fillBox} from '../render/UIPrimitives';
 import {oval} from './FarmArt';
 import {cropIcon} from './FarmCrops';
+import {productArt} from './FarmAnimalArt';
 
 // Plate illustrations use the same produce and colours as the fields.
 export function dish(g:Graphics,x:number,y:number,id:number,s=1){
@@ -26,11 +27,37 @@ export function dish(g:Graphics,x:number,y:number,id:number,s=1){
             box(a,5,4,46,2,dark);box(a,5,2,44,1,'#F5C779');
             for(let j=0;j<3;j++)crop(a,-9+j*14,24);
         }
-    }else if(id===4){
+    }else if(id===6){
+        // The small ingredient symbols behind the plate match the ones in storage.
+        cropIcon(g,x-13*s,y+14*s,1,33*s);
+        productArt(g,x+14*s,y+13*s,0,39*s);
+        for(const [a,b] of [[-15,-9],[11,-6],[1,-14]]){
+            o(a,b,13,8,dark);o(a,b+1,11,6,'#F39B27');o(a-2,b+4,9,5,'#FFE351');
+            o(a+4,b+3,5,4,'#FFF187');
+        }
+        for(const [a,b] of [[-7,-5],[16,-13]]){
+            o(a,b,9,6,'#BE3A23');o(a-1,b+2,8,5,'#FF6436');
+            o(a-2,b+3,4,2,'#FFB64C');
+        }
+    }else if(id===4||id===7||id===8){
+        if(id!==4){
+            productArt(g,x+14*s,y+18*s,1,37*s);
+            if(id===7)cropIcon(g,x-13*s,y+19*s,2,35*s);
+            else productArt(g,x-13*s,y+17*s,0,37*s);
+        }
         o(0,-4,28,18,dark);o(0,-3,26,16,white);
-        o(0,3,29,12,dark);o(0,3,26,10,'#FF9E26');
-        for(const a of [-10,0,10])o(a,2,3,2,white);
-        crop(0,20,32);
+        o(0,3,29,12,dark);o(0,3,26,10,id===7?'#FFF0B5':id===8?'#FFCE50':'#FF9E26');
+        if(id===7){
+            for(const [a,b] of [[-15,4],[-8,1],[-5,7],[3,3],[11,7],[14,0]]){
+                o(a,b,3.7,2.8,'#F3A227');o(a-1,b+1,2.6,2,'#FFE34D');
+            }
+        }else if(id===8){
+            o(-8,6,9,2,'#FFF6BB');
+            for(const [a,b] of [[-4,1],[2,5],[7,1]])o(a,b,3,1.9,'#488C39');
+        }else{
+            for(const a of [-10,0,10])o(a,2,3,2,white);
+            crop(0,20,32);
+        }
     }else{
         box(13,12,5,38,2,dark);box(13,12,2,36,1,'#EC6148');
         box(0,-2,42,37,10,dark);box(0,-1,38,34,8,white);
