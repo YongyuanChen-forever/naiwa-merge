@@ -125,6 +125,7 @@ async function exercise(browser, origin, width, height, saved, scenario, inset) 
         await drag([0, -324]);
         await page.waitForFunction(() => farm()?.scene.ready);
         assert.deepEqual(await read(), JSON.parse(saved).data.self, 'Fixture did not load');
+        if (scenario.name.startsWith('ranch')) await page.waitForFunction(() => farm().ranch.scene.ready);
         await scenario({ page, hold, release, drag, hit, button, go, field, camera, read });
         assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).data.self, key), await read());
         assert.deepEqual(errors, []);
@@ -307,7 +308,14 @@ async function noTray({ page, drag, hit, read, go, button, hold, release, field 
     const initial = await read();
     const controls = () => page.evaluate(() => farm().buttons.map(b => b.id));
     assert.ok(!(await controls()).some(id => id.startsWith('tool-') || id.startsWith('batch-')));
-    for (const x of [-132, -44, 44, 132]) await drag([x, -242]);
+    // The two right-hand points now belong to the bridge and are covered in crossBridge.
+    for (const x of [-132, -44, 44, 132]) {
+        await drag([x, -242]);
+        if (await page.evaluate(() => farm().trail.walking)) {
+            await page.waitForFunction(() => farm().page === 'ranch');
+            await hit('tab0');
+        }
+    }
     assert.deepEqual(await read(), initial);
     assert.equal(await page.evaluate(() => farm().blocking), false);
     await go(0);
@@ -751,6 +759,76 @@ async function riverFull({ page, hit, read, drag }) {
     assert.deepEqual(await read(), before);
 }
 
+async function crossBridge({ page, drag, hit, read, camera }) {
+    const before = await read();
+    const walking = () => page.evaluate(() => farm().trail.walking);
+    const arrived = () => page.waitForFunction(() => farm().page === 'ranch' && farm().ranch.scene.ready);
+    await drag([144, -255], [135, -142]);
+    assert.ok(!await walking() && (await camera())[1] > 0, 'Dragging the sign moves the camera');
+    const [dx, dy] = await camera();
+    await drag([144 + dx, -255 + dy]);
+    assert.ok(await walking(), 'The waypoint follows the lens');
+    await page.evaluate(() => {
+        engine.game.emit(engine.Game.EVENT_HIDE);
+        engine.game.emit(engine.Game.EVENT_SHOW);
+    });
+    assert.ok(!await walking());
+    assert.equal(await page.evaluate(() => farm().page), 'land');
+    await hit('lens-reset');
+    await hit('lens-zoom');
+    await drag([151, -276]);
+    assert.ok(await walking(), 'Zoomed sign begins walk');
+    await drag([0, -337]); // no warehouse through a transition
+    await arrived();
+    await hit('tab0');
+    if (before.plots.length === 6) {
+        await drag(await page.evaluate(() => {
+            const { x, y } = farm().scene.lens.center(0);
+            return [x, y];
+        }));
+        await hit('market-cancel');
+    }
+    await drag([75, -240]);
+    await arrived();
+    await hit('tab0');
+    await hit('sign-ranch');
+    assert.equal(await page.evaluate(() => farm().page), 'ranch');
+    await hit('tab0');
+    assert.deepEqual(await read(), before);
+}
+
+async function inventoryClarity({ page, drag, hit, read }) {
+    const before = await read();
+    const view = () => page.evaluate(() => ({
+        labels: farm().labels.filter(l => l.node.active).map(l => l.string),
+        ids: farm().buttons.map(b => b.id)
+    }));
+    await hit('tab2');
+    const { labels, ids } = await view();
+    assert.ok(labels.some(l => l.startsWith('萝卜 ×2')));
+    assert.equal(labels.filter(l => l === '可卖 2').length, before.stock[2] ? 1 : 0, 'Only reserved corn needs a second number');
+    assert.ok(labels.includes('肥料 ×' + before.bags));
+    assert.equal(ids.includes('stock-all'), !!before.stock[2]);
+    if (!before.stock[2]) {
+        await drag([110, -226]);
+        await drag([110, -254]);
+        assert.deepEqual(await read(), before, 'Old preview location must not sell stock');
+    }
+    await drag([-40, -143]);
+    assert.deepEqual(await view(), { labels, ids });
+    await hit('stock-crop-0');
+    assert.ok(!(await view()).ids.includes('stock-all-0'));
+    assert.ok((await view()).ids.includes('stock-extra-0'));
+    await hit('panel-cancel');
+    if (before.stock[2]) {
+        await hit('stock-crop-2');
+        await hit('stock-all-2');
+        assert.ok((await view()).ids.includes('stock-confirm'));
+        await hit('panel-cancel');
+    }
+    assert.deepEqual(await read(), before);
+}
+
 async function ranchPriceHit({ page, hit, read, drag, go, button }) {
     const before = await read();
     await hit('tab1');
@@ -892,6 +970,10 @@ async function main() {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
         const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
         const item = (crop, ms) => ({ ...sprout(), crop, start: epoch - 70000, end: epoch + ms });
+        await exercise(browser, origin, 320, 568, save(6, {}), crossBridge);
+        await exercise(browser, origin, 430, 932, save(16, { ...picnic, level: 11 }), crossBridge);
+        await exercise(browser, origin, 320, 568, save(9, { ...picnic, stock: [2, 0, 0, 0, 0, 0], bags: 0 }), inventoryClarity);
+        await exercise(browser, origin, 390, 844, save(9, { ...picnic, stock: [2, 0, 7, 0, 0, 0] }), inventoryClarity);
         await exercise(browser, origin, 320, 568, save(6, {}), ranchPriceHit);
         await exercise(browser, origin, 320, 568, save(6, { level: 1 }), ranchLocked);
         await exercise(browser, origin, 430, 932, save(6, { coins: 82, stock: [3, 0, 0, 0, 0, 0],

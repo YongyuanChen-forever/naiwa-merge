@@ -1,0 +1,133 @@
+import {Graphics,Node} from 'cc';
+import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
+import type {NaiwaTheme} from './view/NaiwaTheme';
+import {dot,oval} from './FarmArt';
+import {productArt} from './FarmAnimalArt';
+import type {FarmScene} from './FarmScene';
+
+// Footfall coordinates in MilkValley, from the crest of the wooden bridge
+// to the dirt path along the far bank. Keep the turn clear of the picnic.
+const route=[[29,-211],[59,-217],[87,-235],[109,-269],[135,-293],[173,-306]] as const;
+const mix=(a:number,b:number,t:number)=>a+(b-a)*t;
+const ease=(t:number)=>t*t*(3-2*t);
+
+function signboard(parent:Node){
+    const board=uiNode(parent,'RanchSign'),g=board.addComponent(Graphics);
+    const plank=(inset:number,y:number,color:string)=>{
+        const h=15-inset,x=-36+inset;
+        g.fillColor=paint(color);
+        g.moveTo(x,y+h-5);g.quadraticCurveTo(x,y+h,x+5,y+h);
+        g.lineTo(20-inset*.4,y+h);
+        g.lineTo(35-inset,y+2);g.quadraticCurveTo(37-inset,y,35-inset,y-2);
+        g.lineTo(20-inset*.4,y-h);g.lineTo(x+5,y-h);
+        g.quadraticCurveTo(x,y-h,x,y-h+5);g.close();g.fill();
+    };
+    plank(0,-2,'#713718');plank(0,1,'#90491E');plank(1.7,1,'#E69A49');
+    plank(3.7,2,'#FFF0BB');
+    productArt(g,-21,2,0,21);
+    dot(g,24,1,2.2,'#A55726');dot(g,23.6,1.7,1,'#FFCE65');
+    const l=title(board,'Destination','牧场',36,15,'#633715');
+    l.isBold=true;l.node.setPosition(4,2);
+    return board;
+}
+
+export class FarmTrail {
+    private readonly sign:Node;
+    private readonly post:Node;
+    private readonly board:Node;
+    private readonly walker:Node;
+    private readonly feet:Node;
+    private readonly body:Node;
+    private elapsed=-1;
+    private fromX=0;
+    private fromY=0;
+    get walking(){return this.elapsed>=0;}
+
+    constructor(private readonly scene:FarmScene,theme:NaiwaTheme){
+        this.sign=uiNode(scene.world,'RanchTrail');
+        const turf=this.sign.addComponent(Graphics);
+        oval(turf,5,0,17,4,'#3B491B',105);oval(turf,1,1,9,2.5,'#453520',106);
+        this.post=uiNode(this.sign,'Timber');
+        const stake=this.post.addComponent(Graphics);
+        fillBox(stake,0,17,10,36,3,'#713C20');
+        fillBox(stake,-1,17,6,34,2,'#B86C32');
+        fillBox(stake,-2,16,2,28,1,'#E9A24E');
+        const grass=uiNode(this.sign,'MeadowGrass').addComponent(Graphics);
+        for(const [x,h,c] of [[-13,10,'#538527'],[0,12,'#729D25'],[6,7,'#A2C42B']] as const){
+            grass.fillColor=paint(c);
+            grass.moveTo(-5,-1);grass.quadraticCurveTo(-6,h*.7,x,h);
+            grass.quadraticCurveTo(x,h*.4,-5,-1);grass.fill();
+        }
+        this.board=signboard(this.sign);
+        this.walker=uiNode(scene.world,'Crossing');
+        this.feet=uiNode(this.walker,'FootShadow');
+        const shadow=this.feet.addComponent(Graphics);
+        oval(shadow,2,0,14,4.5,'#4D391E',95);oval(shadow,0,0,10,2.5,'#3E3018',85);
+        this.body=uiNode(this.walker,'Stride');
+        theme.mountPortrait(this.body,8,29,false,false);
+        this.walker.active=this.sign.active=false;
+    }
+    show(enabled:boolean){
+        this.sign.active=enabled&&!this.walking;
+        // At 1.2× the bottom tabs cover the foot of the sign. Raise its face
+        // and keep both the label and its hit area on the same world node.
+        const close=this.scene.lens.zoom>1;
+        this.sign.setPosition(close?130:148,-289);
+        this.post.setScale(1,close?1.7:1,1);
+        this.board.setPosition(-4,close?59:34);
+    }
+    at(p:{x:number;y:number}){
+        if(!this.sign.active||this.walking||p.y<=-298)return false;
+        const l=this.scene.lens,x=(p.x-l.x)/l.zoom,y=(p.y-l.y)/l.zoom;
+        if(y> -211||y< -319)return false;
+        const root=this.sign.position,face=this.board.position;
+        if(Math.abs(x-root.x-face.x)<=38&&Math.abs(y-root.y-face.y)<=24)return true;
+        // The bridge and the short path are one target. Stop at the turn,
+        // before the first stepping stone towards the lantern.
+        return route.some(([a,b])=>Math.hypot(x-a,y-b)<=24);
+    }
+    press(pressed:boolean){
+        const k=pressed ? .93 : 1;
+        this.board.setScale(k,k,1);
+    }
+    start(){
+        if(this.walking)return;
+        // Capture the roaming companion's last foot position before the
+        // scene parks its idle actors for the duration of the walk.
+        const frog=this.scene.world.getChildByName('BridgeFrog');
+        this.fromX=frog?.active?frog.position.x:57;
+        this.fromY=frog?.active?frog.position.y:-202;
+        this.press(false);
+        this.walker.active=true;this.elapsed=0;
+        this.tick(0);
+    }
+    stop(){
+        if(!this.walking)return;
+        this.walker.active=false;this.elapsed=-1;
+        this.scene.position();
+    }
+    tick(dt:number){
+        if(!this.walking)return false;
+        const u=(this.elapsed+=dt)/.8;
+        if(u>=1){this.stop();return true;}
+        const lead=.26,approach=u<lead;
+        const step=approach?u/lead:(u-lead)/(1-lead)*(route.length-1);
+        const i=Math.min(route.length-2,Math.floor(step)),f=step-i;
+        const [a,b]=route[i],[c,d]=route[i+1];
+        const t=ease(f);
+        const x=approach?mix(this.fromX,a,t):mix(a,c,t);
+        const y=approach?mix(this.fromY,b,t):mix(b,d,t);
+        const lift=4*f*(1-f),side=approach?1:-1;
+        this.walker.setPosition(x,y);
+        this.feet.setScale(1-lift*.22,1-lift*.34,1);
+        this.body.angle=side*lift*(i%2?4:8);
+        this.body.setScale(side,1,1);
+        this.body.setPosition(-side*lift*2,25+lift*(approach?10:6));
+        // Frame the bridge, then follow the last few steps around the bend.
+        // The user's lens stays untouched and can be restored on interruption.
+        const {lens,world}=this.scene,q=ease(Math.min(1,u/.82)),z=mix(lens.zoom,2.1,q);
+        world.setScale(z,z,1);
+        world.setPosition(mix(lens.x,-(49+77*u)*z,q),mix(lens.y,(215+60*u)*z,q));
+        return false;
+    }
+}

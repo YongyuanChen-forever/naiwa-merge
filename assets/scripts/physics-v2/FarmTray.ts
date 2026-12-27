@@ -1,5 +1,5 @@
 import {dot,lensArt} from './FarmArt';
-import {animalArt,productArt} from './FarmAnimalArt';
+import {productArt} from './FarmAnimalArt';
 import {nextXp,LIVESTOCK,penOf} from './FarmCore';
 import {toolArt} from './FarmTools';
 import type {FarmUI} from './FarmUI';
@@ -34,11 +34,18 @@ export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,r
         box(x,280,w-7,32,'#FFE5A6',9);
         const a=x-w/2+20;
         if(id==='ranch'){
-            const ready=LIVESTOCK.findIndex((_,i)=>{
-                const p=penOf(ui.me,i);return p.readyAt>0&&p.readyAt<=ui.now;
-            });
-            if(ready<0)animalArt(g,a,280,0,30);
-            else {dot(g,a,280,15,'#FFFBE9');productArt(g,a,280,ready,30);}
+            let ready=0;
+            for(let i=0;i<LIVESTOCK.length;i++){
+                const p=penOf(ui.me,i);
+                if(p.readyAt>0&&p.readyAt<=ui.now)ready|=1<<i;
+            }
+            if(!ready||ready===3){
+                productArt(g,a+5,281,1,28);productArt(g,a-6,277,0,20);
+            }else productArt(g,a,280,ready===1?0:1,30);
+            if(ready){
+                dot(g,a+9,289,9,wood);dot(g,a+9,289,8,cream);
+                toolArt(g,'check',a+9,289,14);
+            }
         }else if(id!=='yard'){
             dot(g,a,280,12,'#C67743');dot(g,a,281,11,cream);
             dot(g,a,281,8,'#FBD696');dot(g,a-3,282,4,'#D95123');dot(g,a+3,279,4,'#62A536');

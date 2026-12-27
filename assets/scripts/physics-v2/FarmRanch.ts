@@ -1,7 +1,8 @@
 import type {Node} from 'cc';
+import {toolArt} from './FarmTools';
 import {dot,oval} from './FarmArt';
-import {animalArt,productArt} from './FarmAnimalArt';
-import {Pasture} from './FarmPasture';
+import {productArt} from './FarmAnimalArt';
+import {Pasture,pens} from './FarmPasture';
 import {cropIcon} from './FarmCrops';
 import type {FarmUI} from './FarmUI';
 import {CROPS,LIVESTOCK,penOf,spareFeed,reservedStock,ranchQuote,type Action} from './FarmCore';
@@ -26,7 +27,19 @@ function ribbon(ui:FarmUI,label:string,x:number,y:number,w:number,active=true){
 export class FarmRanch {
     private readonly scene:Pasture;
     private offer:Offer|null=null;
-    constructor(parent:Node,overlay:Node){this.scene=new Pasture(parent,overlay);}
+    constructor(parent:Node,overlay:Node,refresh:()=>void){this.scene=new Pasture(parent,overlay,refresh);}
+    shadeBadges(y:number,h:number){this.scene.shadeBadges(y,h);}
+    clearBadges(){this.scene.clearBadges();}
+    dispose(){this.scene.dispose();}
+    private assembled(ui:FarmUI){
+        if(this.scene.ready)return true;
+        if(!this.scene.error)this.scene.load();
+        plaque(ui,0,0,249,104);
+        if(this.scene.error)ui.button('重试加载牧场',0,0,213,()=>this.scene.load(),green,55,18,'','ranch-retry');
+        else ui.word('正在准备牧场…',0,0,220,19,brown);
+        return false;
+    }
+    get ready(){return this.scene.ready;}
     get open(){return !!this.offer;}
     stopFlights(){this.scene.stopFlights();}
     reset(){this.offer=null;}
@@ -35,6 +48,7 @@ export class FarmRanch {
 
     // Two adjacent stalls on the animal side of the existing shop.
     market(ui:FarmUI){
+        if(!this.assembled(ui))return;
         const {g,me}=ui;
         for(const [i,a] of LIVESTOCK.entries()){
             const x=i?83:-83,p=penOf(me,i),id='market-animal-'+i;
@@ -47,7 +61,7 @@ export class FarmRanch {
             // share the same price and duration definitions as the transaction.
             oval(g,x,27,68,26,'#DC923A');oval(g,x,33,67,22,'#FFC855');
             for(let k=-3;k<=3;k++)oval(g,x+17*k,30+(k%2)*6,12,5,'#FFE590');
-            animalArt(g,x,81-(ui.pressed===id?4:0),i,116,'idle');
+            this.scene.portrait(x,81-(ui.pressed===id?4:0),i,119);
             ui.box(x,10,127,32,i?'#235D5C':'#A2451C',11);
             ui.word(a.name,x,10,120,20,milk);
             ui.box(x,-50,143,83,milk,9);
@@ -66,20 +80,21 @@ export class FarmRanch {
         }
         ui.box(0,-164,365,19,brown,7);ui.box(0,-159,363,13,'#F8AE51',5);
         ui.box(0,-155,355,3,'#FFEF9C',1);
-        ui.word('每种可养一只，用田里的余粮喂养',0,-192,324,16,milk);
+
         ui.button('去牧场看看  ›',0,-242,251,()=>ui.change('ranch'),gold,56,19,'','market-ranch');
     }
 
     draw(ui:FarmUI){
         const {g,me,now}=ui;
+        if(!this.assembled(ui))return;
         this.scene.show(me,now);
-        plaque(ui,0,261,207,60,'#FFEDAE');
-        for(const x of [-86,86]){
-            dot(g,x,260,4,brown);dot(g,x-1,261,2,'#FFDA65');
+        plaque(ui,0,287,178,48,'#FFEDAE');
+        for(const x of [-73,73]){
+            dot(g,x,286,4,brown);dot(g,x-1,287,2,'#FFDA65');
         }
-        ui.word('奶家牧场',0,262,159,27,brown);
+        ui.word('奶家牧场',0,288,138,23,brown);
         for(const [i,a] of LIVESTOCK.entries()){
-            const p=penOf(me,i),d=i?-1:1,x=d*95,y=i?-81:96;
+            const p=penOf(me,i),x=i?-99:64,y=i?-64:195;
             const waiting=p.readyAt>now,done=!!p.readyAt&&!waiting;
             const crop=CROPS[a.feed],spare=spareFeed(me,i,now);
             const reserved=reservedStock(me,now)[a.feed];
@@ -95,46 +110,49 @@ export class FarmRanch {
                 else if(spare)this.ask(ui,'feedAnimal',i);
                 else ui.findIngredient(a.feed,goal);
             };
-            const animalX=-d*51;
+            const {x:ax,y:feet}=pens[i];
             if(!p.owned){
-                // An illustrated hanging sign shows which animal can move in.
-                const at=y-2;
-                oval(g,animalX,at-39,35,7,'#526814',105);
-                ui.box(animalX,at-23,13,35,brown,4);
-                dot(g,animalX,at+5,38,brown);dot(g,animalX,at+7,36,'#FFD477');
-                dot(g,animalX,at+7,32,milk);animalArt(g,animalX,at+7,i,56);
+                const at=feet+39;
+                oval(g,ax,feet,28,6,'#526814',113);
+                ui.box(ax,at-23,12,35,brown,4);
+                dot(g,ax,at+5,37,brown);dot(g,ax,at+7,35,'#FFD477');
+                dot(g,ax,at+7,31,milk);
+                this.scene.portrait(ax-2,at+8,i,58);
                 if(!locked){
-                    dot(g,animalX+26,at-18,15,milk);dot(g,animalX+26,at-18,13,green);
-                    ui.box(animalX+26,at-18,14,3,milk,1);ui.box(animalX+26,at-18,3,14,milk,1);
+                    dot(g,ax+26,at-18,15,milk);dot(g,ax+26,at-18,13,green);
+                    ui.box(ax+26,at-18,14,3,milk,1);ui.box(ax+26,at-18,3,14,milk,1);
                 }
-            }else if(done){
-                dot(g,animalX-55*d,y+37,26,'#CE7024');dot(g,animalX-55*d,y+39,24,milk);
-                productArt(g,animalX-55*d,y+39,i,42);
             }
-            plaque(ui,x,y,161,139);
-            ui.word(a.name,x,y+44,135,20);
+            // One contextual action on the grass, leaving the doorway visible.
+            // The same gesture works on the animal, sign or button.
             if(!p.owned){
-                ui.word('领养 '+a.cost+' 金币',x,y+12,138,16,brown);
-            }else if(done||waiting){
-                productArt(g,x-49,y+12,i,31);
-                ui.word(done?'可以收啦':i?'产奶中':'产蛋中',x+16,y+12,105,16,brown);
-            }else{
-                cropIcon(g,x-51,y+12,a.feed,28);
-                ui.word(!spare&&me.stock[a.feed]?'已全部预留':crop.name+'余粮 '+spare,x+15,y+12,106,15,brown);
-            }
-            if(waiting){
+                plaque(ui,x,y,150,102);
+                ui.word(a.name,x-37,y+23,66,18);
+                toolArt(g,'coin',x+9,y+24,24);
+                ui.word(String(a.cost),x+42,y+24,55,18,brown);
+                if(locked)ui.word(a.level+' 级解锁',x,y-17,126,17,brown);
+                else ribbon(ui,'去领养 ›',x,y-17,129,false);
+            }else if(waiting){
                 const secs=Math.ceil((p.readyAt-now)/1000);
-                ui.box(x,y-40,124,11,'#DDC898',5);
-                const amount=123*Math.max(0,1-secs/a.time);
-                if(amount>2)ui.box(x-61.5+amount/2,y-40,amount,10,'#67AC53',Math.min(5,amount/2));
-                ui.word((secs>=60?Math.floor(secs/60)+' 分 ':'')+(secs%60?secs%60+' 秒':''),x,y-15,138,17,green);
-            }else if(locked)ui.word(a.level+' 级解锁',x,y-29,132,17,brown);
-            else {
-                const label=!p.owned?'去商店领养':done?'收'+a.product:spare?'喂'+crop.name+' ×1':
-                    ingredientButton(ingredient(me,{i:a.feed,qty:goal},now),now);
-                ribbon(ui,label,x,y-32,137,p.owned&&(done||spare>0));
+                plaque(ui,x,y,144,72);
+                productArt(g,x-42,y+6,i,33);
+                ui.word(Math.floor(secs/60)+':'+('0'+secs%60).slice(-2),x+18,y+7,87,19);
+                ui.box(x,y-15,112,9,'#DDC898',4);
+                const amount=112*Math.max(0,1-secs/a.time);
+                if(amount>2)ui.box(x-56+amount/2,y-15,amount,9,'#67AC53',Math.min(4,amount/2));
+            }else if(done){
+                plaque(ui,x,y,146,66);
+                productArt(g,x-48,y,i,44);
+                ribbon(ui,'收'+a.product,x+21,y,87);
+            }else{
+                const label=spare?'喂'+crop.name+' ×1':ingredientButton(ingredient(me,{i:a.feed,qty:goal},now),now);
+                plaque(ui,x,y,154,102);
+                cropIcon(g,x-51,y+23,a.feed,29);
+                ui.word(!spare&&me.stock[a.feed]?'已全部预留':crop.name+'余粮 '+spare,x+15,y+23,102,15,brown);
+                ribbon(ui,label,x,y-17,132,spare>0);
             }
-            ui.area('ranch-pen-'+i,0,y,360,164,visit);
+            ui.area('ranch-pen-'+i,ax,feet+(i?62:51),i?152:132,i?149:124,visit);
+            ui.area('ranch-action-'+i,x,y,158,!p.owned||(!done&&!waiting)?111:82,visit);
         }
         this.tray(ui);
     }
@@ -170,16 +188,19 @@ export class FarmRanch {
         plaque(ui,0,dy-27,353,266);
         const title=buy?'领养'+a.name:feed?'给'+a.name+'喂食':'出售'+a.product+' ×'+action.qty;
         ui.word(title,0,dy+70,310,23,brown);
-        if(buy)animalArt(g,-105,dy,i,92);
+        if(buy)this.scene.portrait(-105,dy,i,103);
         else if(feed)cropIcon(g,-108,dy,a.feed,72);
         else productArt(g,-108,dy+1,i,78);
-        const first=buy?'每次喂'+crop.name+' ×1':feed?'用掉'+crop.name+' ×1':'单价 '+a.sell+' 金币';
-        const second=buy||feed?minutes(i)+'后收'+a.product+' ×1':'共得 '+action.cost+' 金币';
-        ui.word(first,47,dy+21,207,18);ui.word(second,47,dy-12,207,17,brown);
-        const tip=stale?'库存或日期已更新，请重新确认':missing?'领养需 '+a.cost+' 金币，还差 '+missing+' 金币':
-            buy?'余额 '+me.coins+' 金币，领养后剩 '+(me.coins-a.cost)+' 金币':
-            feed?'余粮 '+spareFeed(me,i,now)+' 个，订单食材已留好':'出售后余额 '+(me.coins+(action.cost??0))+' 金币';
-        ui.word(tip,0,dy-59,311,16,stale||missing?'#A83923':green);
+        const spare=spareFeed(me,i,now);
+        const first=buy?'每次喂'+crop.name+' ×1':feed?crop.name+'余粮 '+spare+' → '+Math.max(0,spare-1):
+            action.qty===1?'':'每份 '+a.sell+' 金币';
+        const second=buy||feed?minutes(i)+'后收'+a.product+' ×1':'出售后余额 '+(me.coins+(action.cost??0))+' 金币';
+        if(first)ui.word(first,47,dy+21,207,18);
+        ui.word(second,47,dy+(first?-12:1),207,17,brown);
+        const tip=stale?'库存已更新，请重新确认':missing?'领养需 '+a.cost+' 金币，还差 '+missing+' 金币':
+            buy?'余额 '+me.coins+' → '+(me.coins-a.cost)+' 金币':
+            feed&&spare<me.stock[a.feed]?'不动用预留食材':'';
+        if(tip)ui.word(tip,0,dy-59,311,16,stale||missing?'#A83923':green);
         const disabled=stale||!!missing;
         ui.button('取消',stale?0:-106,dy-109,stale?194:96,()=>this.reset(),gold,55,18,'','ranch-cancel');
         if(disabled){

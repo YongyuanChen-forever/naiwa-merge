@@ -1,6 +1,6 @@
-# 合成奶家军 1.1.12
+# 合成奶家军 1.1.13
 
-本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.12。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
+本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.13。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
 
 ~~~powershell
 git clone https://github.com/YongyuanChen-forever/naiwa-merge.git naiwa-1.1.8
@@ -10,10 +10,10 @@ Set-Location -LiteralPath .\naiwa-1.1.8
 在 Windows 工程根目录运行以下命令。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-12
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-13
 ~~~
 
-可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-12。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
+可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-13。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
 
 ## 代码和验证
 
@@ -28,7 +28,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 
 商店分为「种子农具」和「牧场动物」。前者可以买种子、肥料和奶狗守田服务。单块缺种需确认买入并播种，批量补种先补差额，再由玩家点全田播种。仓库优先出售订单、野餐和今日餐单预留之外的存量。
 
-从田地上方的「牧场」进入鸡舍和牛棚，也可以通过「商店 → 牧场动物」查看、领养动物。每种限一只，领养只扣一次金币。点动物或旁边的木牌喂养、收取。只喂订单、餐单和野餐预留以外的蔬果。缺粮时前往合适的地块，不自动花钱或收获。
+仓库单独显示肥料袋数，只有蔬果存在预留时才额外区分可卖量。进入地图后预备农场背景，背景就绪再切换。点田边的小桥或路牌，跟奶蛙过桥到后山牧场。田地上方的「牧场」可直接进入鸡舍和牛棚，也可以通过「商店 → 牧场动物」查看、领养动物。每种限一只，领养只扣一次金币。点动物或旁边的木牌喂养、收取。只喂订单、餐单和野餐预留以外的蔬果。缺粮时前往合适的地块，不自动花钱或收获。
 
 | 动物 | 农场等级 | 领养价 | 每次喂食 | 产出 | 出售价 |
 | --- | --- | --- | --- | --- | --- |
@@ -55,8 +55,9 @@ node --test tools/test-farm-current.cjs
 node tools/farm-foley.cjs
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target web-mobile -OutputName farm-web
 node tools/test-farm-touch.cjs build/farm-web
+node tools/test-farm-arrival.cjs build/farm-web
 ~~~
 
 音效检查需要 FFmpeg。默认解码九个农场操作音效并按运行增益检查电平。只有显式运行 `node tools/farm-foley.cjs --write` 才重建这些音效。
 
-触摸测试需要 V2_PLAYWRIGHT 指向本机 Playwright 模块，V2_CHROME 指向 Chrome 可执行文件。脚本在临时浏览器上下文中实际触摸 Web 构建，另用模拟胶囊和安全区尺寸核对可操作范围。微信开发者工具和真机结果单独记录。微信构建沿用上方命令，村庄背景与野餐场景均从 naiwa-orchard 分包加载并在打包期间检查。
+触摸测试需要 V2_PLAYWRIGHT 指向本机 Playwright 模块，V2_CHROME 指向 Chrome 可执行文件。脚本在临时浏览器上下文中实际触摸 Web 构建，另用模拟胶囊和安全区尺寸核对可操作范围。微信开发者工具和真机结果单独记录。微信构建沿用上方命令，村庄、野餐、后山牧场和动物图集均从 naiwa-orchard 分包加载并在打包期间检查。见[后山美术与验收](docs/pasture-1.1.13.md)。

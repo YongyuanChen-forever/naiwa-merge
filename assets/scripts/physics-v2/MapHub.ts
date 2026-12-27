@@ -3,6 +3,8 @@ import {uiNode,title,fillBox} from '../render/UIPrimitives';
 import {Graphics,Label} from 'cc';
 import {SlingBook} from './SlingBook';
 import {FarmGame} from './FarmGame';
+import {FarmLandscape} from './FarmScene';
+import {NAIWA_RELEASE} from './NaiwaRelease';
 import {CueBook} from './CueBook';
 import type {Point} from '../ui/TouchInput';
 import type {V2Audio} from './V2Audio';
@@ -43,6 +45,11 @@ export class MapHub {
     private readonly clouds:Node;
     private readonly garden:Node;
     private farm:FarmGame|null=null;
+    private readonly farmLandscape=new FarmLandscape();
+    private warmDelay=.12;
+    private farmWaiting=false;
+    private farmWaitTime=0;
+    private farmTap:{point:Point;until:number}|null=null;
     private readonly book=new StarBook(createCocosStorage());
     private readonly cueBook=new CueBook(createCocosStorage());
     private readonly slingBook=new SlingBook(createCocosStorage(),COURSES.length);
@@ -91,13 +98,44 @@ export class MapHub {
         this.islands=new IslandArt(frame,theme);
         this.refreshTiles();
     }
-    private refreshTiles(){
+    private refreshTiles(farmAction='去种菜'){
         this.islands.refresh(this.classic.description(),this.pool?.actionLabel??'去弹射',
           this.book.title,'进球房',
-          this.slingBook.notice?'进度重试':this.slingBook.won.every(Boolean)?'全部通关':'第 '+this.slingBook.next+' 关','去种菜');
+          this.slingBook.notice?'进度重试':this.slingBook.won.every(Boolean)?'全部通关':'第 '+this.slingBook.next+' 关',farmAction);
+    }
+    private cancelFarmEntry(){
+        if(!this.farmWaiting)return;
+        this.farmWaiting=false;
+        this.refreshTiles();
+    }
+    private warmFarm(dt:number){
+        // Only run on the idle map. A late download must never navigate from another game.
+        const landscape=this.farmLandscape;
+        if(this.farmWaiting){
+            this.farmWaitTime+=dt;
+            if(landscape.loaded)this.open('farm');
+            else if(landscape.failed||this.farmWaitTime>=NAIWA_RELEASE.startupTimeoutSeconds){
+                this.farmWaiting=false;
+                this.refreshTiles('点此重试');
+            }
+        }else if(landscape.loaded){
+            if(!landscape.ready)landscape.mount(this.garden);
+        }else if(!landscape.loading&&!landscape.failed&&(this.warmDelay-=dt)<=0){
+            landscape.preload();
+        }
     }
     private open(id:SceneId){
         if(this.current===id||this.paused)return;
+        if(id==='farm'&&!this.farmLandscape.loaded){
+            if(!this.farmWaiting){
+                this.farmWaiting=true;
+                this.farmWaitTime=0;
+                this.refreshTiles('加载中…');
+                this.farmLandscape.preload();
+            }
+            return;
+        }
+        this.farmWaiting=false;
         if(this.current==='farm')this.farm?.suspend();
         if(this.current==='classic')this.classic.leaving();
         this.audio.reset();
@@ -122,8 +160,9 @@ export class MapHub {
         if(id==='star'&&!this.star)this.star=new StarGame(this.sky,this.theme.forMap(),this.audio,this.book);
         if(id==='star')this.star!.showLevels();
         if(id==='farm'){
-            if(!this.farm)this.farm=new FarmGame(this.garden,this.theme.forMap(),this.audio,key=>this.classic.toggleSound(key));
+            if(!this.farm)this.farm=new FarmGame(this.garden,this.theme.forMap(),this.audio,key=>this.classic.toggleSound(key),this.farmLandscape);
             this.farm.enter();
+            if(this.farmTap)this.farmTap.until=Date.now()+200;
         }
         if(id==='cue'||(id==='sling'&&!this.activeBook.notice))this.enterChallenge();
         if(id==='home')this.refreshTiles();
@@ -166,7 +205,15 @@ export class MapHub {
     begin(p:Point){
         if(this.paused||this.gesture||this.target)return false;
         const q=this.local(p);
+        // The map card overlaps the farm tabs. Ignore only a second tap at the
+        // entry point, keeping the plots and other controls live immediately.
+        if(this.current==='farm'&&this.farmTap){
+            const {point,until}=this.farmTap;
+            if(Date.now()<until&&Math.hypot(q.x-point.x,q.y-point.y)<12)return false;
+            this.farmTap=null;
+        }
         this.target=this.navigation(q);
+        if(this.target!=='farm')this.cancelFarmEntry();
         if(this.target){
             if(this.target!=='home')this.islands.press(this.target);
             return true;
@@ -211,7 +258,10 @@ export class MapHub {
         }
         if(target){
             this.islands.press(null);
-            if(this.navigation(q)===target)this.open(target);
+            if(this.navigation(q)===target){
+                if(target==='farm')this.farmTap={point:q,until:0};
+                this.open(target);
+            }
             return;
         }
         if(!gesture)return;
@@ -224,6 +274,7 @@ export class MapHub {
     }
     cancel(){
         this.gesture=false;this.target=null;this.retryPressed=false;
+        this.cancelFarmEntry();
         this.islands.press(null);
         if(this.current==='classic')this.classic.cancel();
         if(this.current==='pool')this.pool?.clear();
@@ -238,6 +289,7 @@ export class MapHub {
         if(this.current==='pool'){this.pool!.tick(dt);return;}
         const delta=Math.min(.05,dt);
         if(this.retryPanel.active){this.audio.tick(delta,dt);return;}
+        if(this.current==='home'&&!this.target&&!this.farm)this.warmFarm(delta);
         if(this.current==='star')this.star!.tick(delta);
         else if(this.current==='cue')this.cue?.tick(delta);
         else if(this.current==='sling')this.sling?.tick(delta);
@@ -245,5 +297,9 @@ export class MapHub {
         else this.islands.tick(delta);
         this.audio.tick(delta,dt);
     }
-    dispose(){this.paused=true;this.star?.dispose();this.cue?.dispose();this.sling?.dispose();this.farm?.dispose();}
+    dispose(){
+        this.paused=true;this.star?.dispose();this.cue?.dispose();this.sling?.dispose();
+        if(this.farm)this.farm.dispose();
+        else this.farmLandscape.dispose();
+    }
 }

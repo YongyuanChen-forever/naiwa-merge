@@ -12,7 +12,8 @@ import {ingredient,ingredientButton,kitchenPlan} from './FarmIngredients';
 import {FarmYard} from './FarmYard';
 import {dot,lensArt,navArt,produce} from './FarmArt';
 import {FarmPicnic} from './FarmPicnic';
-import {FarmScene} from './FarmScene';
+import {FarmScene,type FarmLandscape} from './FarmScene';
+import {FarmTrail} from './FarmTrail';
 import {FarmHarvest} from './FarmHarvest';
 import {toolArt} from './FarmTools';
 import {SHOP_NAME,type Page,type FarmUI} from './FarmUI';
@@ -39,6 +40,7 @@ export class FarmGame {
     private readonly market=new FarmMarket();
     private readonly panels=new FarmPanels();
     private readonly ranch:FarmRanch;
+    private readonly trail:FarmTrail;
     private dialog:'expand'|'settings'|'care'|'detail'|null=null;
     private intent='';
     private startPoint={x:0,y:0};
@@ -63,7 +65,7 @@ export class FarmGame {
     private returnTo:Page='land';
     private replay=false;
     private dragging=false;
-    private site:Site=null;
+    private site:Site|'trail'=null;
     private previewAt=0;
     private used=0;
     private readonly labels:Label[]=[];
@@ -86,10 +88,12 @@ export class FarmGame {
     private get yardState(){return yardOf(this.me);}
     private get menuState(){return dailyMenu(this.me,this.now());}
     constructor(parent:Node,theme:NaiwaTheme,private readonly audio:V2Audio,
-        private readonly toggleSound:(key:'music'|'effects')=>string){
-        this.scene=new FarmScene(parent,theme);
+        private readonly toggleSound:(key:'music'|'effects')=>string,landscape?:FarmLandscape){
+        this.scene=new FarmScene(parent,theme,landscape);
         this.g=uiNode(parent,'Garden').addComponent(Graphics);
-        this.ranch=new FarmRanch(parent,this.g.node);
+        this.ranch=new FarmRanch(parent,this.g.node,()=>{
+            if(!this.dead&&(this.page==='ranch'||this.page==='animals'))this.draw();
+        });
         this.yard=new FarmYard(parent);
         for(const rank of [6,5,8] as const){
             const n=uiNode(parent,'Neighbor');n.active=false;
@@ -99,6 +103,7 @@ export class FarmGame {
         this.teaCard=new FarmTea(parent,theme);
         this.caption=uiNode(parent,'Text');
         this.album=new FarmPicnic(this.scene.world,parent,theme);
+        this.trail=new FarmTrail(this.scene,theme);
         this.pressGlow=uiNode(parent,'FarmPress').addComponent(Graphics);
         this.harvest=new FarmHarvest(parent);
     }
@@ -115,9 +120,9 @@ export class FarmGame {
         if(this.online){void this.send('view');return;}
         this.local.refresh(Date.now());this.draw();
     }
-    dispose(){this.dead=true;this.clear();this.stopTransient();this.teaCard.dispose();this.scene.dispose();this.album.dispose();}
+    dispose(){this.dead=true;this.clear();this.stopTransient();this.teaCard.dispose();this.ranch.dispose();this.scene.dispose();this.album.dispose();}
     private stopTransient(){
-        this.album.stopCheers();this.ranch.hide();
+        this.trail.stop();this.album.stopCheers();this.ranch.hide();
         this.harvest.clear();this.lastCare=null;this.lastPicked=[];this.pickedUntil=0;
         if(this.talking){this.talking=false;this.notice='';}
     }
@@ -127,7 +132,7 @@ export class FarmGame {
     clear(){
         const press=this.pressed;
         if(press)this.pressGlow.clear();
-        this.scene.press(-1);
+        this.scene.press(-1);this.trail.press(false);
         this.pressed=null;this.dragging=false;this.site=null;this.previewAt=0;this.scene.lens.clear();
         if(press&&this.canLift(press.id)&&!this.dead)this.draw();
     }
@@ -153,7 +158,7 @@ export class FarmGame {
         return this.page==='land'&&!this.blocking&&!this.error&&!this.pending&&p.y>(this.guest?-190:-298)&&p.y<313;
     }
     // Snapshot the intent, never reinterpret an old tap as a harvest, purchase or sow.
-    private stamp(site:Site,now:number){
+    private stamp(site:Site|'trail',now:number){
         const plot=typeof site==='number'?this.farm.plots[site]:undefined;
         return [this.screen,this.follow,this.seed,dayOf(now),plot?.start,plot?.end,plot&&now>=plot.end,
             plot?.trouble,plot?.wet,plot?.fed,this.farm.dogUntil>now].join('|');
@@ -161,10 +166,15 @@ export class FarmGame {
     private blockRepeat(p:Point){
         this.lastCare={x:p.x,y:p.y,until:Date.now()+318};
     }
+    private targetAt(p:Point){
+        const site=this.scene.at(p);
+        return site===null&&this.trail.at(p)?'trail':site;
+    }
     begin(p:Point){
         this.clear();
         const last=this.lastCare;
         if(last&&Date.now()<last.until&&Math.abs(p.x-last.x)<27&&Math.abs(p.y-last.y)<27)return false;
+        if(this.trail.walking)return false;
         if(this.touring){this.finishTour();return true;}
         if(this.pending)return false;
         this.pressed=this.hit(p)??null;
@@ -184,7 +194,8 @@ export class FarmGame {
         }
         if(!this.inVillage(p))return false;
         const l=this.scene.lens;
-        this.dragging=true;this.site=this.scene.at(p);l.start(p);
+        this.dragging=true;this.site=this.targetAt(p);l.start(p);
+        if(this.site==='trail')this.trail.press(true);
         this.intent=this.stamp(this.site,this.last);
         if(typeof this.site==='number'){
             this.scene.press(this.site);
@@ -203,7 +214,7 @@ export class FarmGame {
         l.move(p);this.scene.position();
         if(l.moved){
             this.previewAt=0;
-            this.scene.press(-1);
+            this.scene.press(-1);this.trail.press(false);
             if(this.talking||this.slot>=0||this.follow||wasHigh!==(l.y>80)){this.talking=false;this.notice='';this.slot=-1;this.follow=null;this.draw();}
         }
     }
@@ -224,7 +235,7 @@ export class FarmGame {
         if(this.dragging){
             this.move(p);
             const l=this.scene.lens,site=this.site;
-            const tap=!l.moved&&this.inVillage(p)&&!this.hit(p)&&site===this.scene.at(p);
+            const tap=!l.moved&&this.inVillage(p)&&!this.hit(p)&&site===this.targetAt(p);
             const same=this.source===this.me&&this.intent===this.stamp(site,this.now());
             if(tap&&same&&this.previewSeedling())return;
             this.clear();
@@ -234,6 +245,7 @@ export class FarmGame {
             this.talking=false;this.notice='';this.confirm='';
             const prior=this.me;
             if(typeof site==='number')this.visitField(site);
+            else if(site==='trail'){this.slot=-1;this.follow=null;this.trail.start();}
             else if(site==='host')this.askHost();
             else if(site==='trellis'||site==='lantern'){
                 this.change('yard');this.chooseSpot(site==='trellis'?1:2);
@@ -262,6 +274,10 @@ export class FarmGame {
     }
     tick(_dt:number){
         this.scene.tick(_dt);this.ranch.tick(_dt);
+        if(this.trail.walking){
+            if(this.trail.tick(_dt)){this.change('ranch');this.draw();}
+            return;
+        }
         this.harvest.tick(_dt);
         if(this.previewAt)this.previewSeedling();
         if(this.touring){
@@ -430,12 +446,12 @@ export class FarmGame {
         };
     }
     private modal(y:number,h:number,close:()=>void){
-        this.buttons=[];
+        this.buttons=[];this.ranch.shadeBadges(y,h);
         this.harvest.clear();
         for(const n of this.faces)n.active=false;
         for(let k=0;k<this.used;k++){
             const l=this.labels[k];
-            if(Math.abs(l.node.position.y-y)<h/2+l.fontSize)l.node.active=false;
+            if(Math.abs(l.node.position.y-y)<h/2+l.fontSize*(this.page==='animals' ? .5 : 1))l.node.active=false;
         }
         this.g.fillColor=paint('#193029',109);this.g.rect(-900,-1100,1800,2200);this.g.fill();
         this.outside={y,h,close};
@@ -462,11 +478,11 @@ export class FarmGame {
         this.area('modal-out',0,0,1800,2200,b.close);
     }
     private draw(){
-        this.used=0;this.buttons=[];this.g.clear();this.yard.hide();
+        this.used=0;this.buttons=[];this.g.clear();this.yard.hide();this.ranch.clearBadges();
         const f=this.farm,now=this.now(),guest=this.guest;
         this.last=now;
         if(this.expires<Date.now()){this.notice='';this.talking=false;}
-        if(this.page!=='land'||guest||this.error||this.touring)this.harvest.clear();
+        if(this.page!=='land'||guest||this.error||this.touring||this.trail.walking)this.harvest.clear();
         const who=guest?(f.dogUntil>now?1:!this.online?this.neighbor:0):0;
         const editing=this.page==='yard'&&!this.error&&!guest;
         const daily=dailyMenu(this.me,now);
@@ -477,7 +493,9 @@ export class FarmGame {
             else {this.scene.lens.reset();this.album.stopCheers();}
             this.scene.position();
         }
-        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),['shop','animals','ranch'].includes(this.page)&&!this.error,editing||atTable,this.touring);
+        this.scene.world.active=this.page!=='ranch'||!!this.error||!this.ranch.ready;
+        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),['shop','animals','ranch'].includes(this.page)&&!this.error,editing||atTable,this.touring||this.trail.walking);
+        if(guest||this.page!=='land'||this.touring||this.error||this.trail.walking)this.trail.show(false);
         const stage=f.picnic??0,task=PICNIC[stage],ready=!!task&&task.needs.every(c=>f.stock[c.i]>=c.qty);
         const look=this.yardState.styles.map((v,i)=>decorOpen(this.me,i)?v:-1);
         const local=!guest&&!this.online&&!this.error,tea=this.tea;
@@ -486,7 +504,7 @@ export class FarmGame {
         this.teaCard.refresh(local&&card,tea.mask,party,party?tea.rounds:tea.rounds+1);
         this.scene.lens.decorMask=guest?0:((look[1]>=0?2:0)|(look[2]>=0?4:0));
         if(editing)look[this.spot]=this.sample;
-        this.album.refresh(stage,ready,!!guest,this.touring?'tour':editing?'yard':this.page==='picnic'&&!this.error?'card':'off',this.replay,look,
+        this.album.refresh(stage,ready,!!guest||this.trail.walking,this.touring?'tour':editing?'yard':this.page==='picnic'&&!this.error?'card':'off',this.replay,look,
             !guest&&daily.done?daily.choices[daily.pick].id:-1,lit);
         this.scene.lens.picnicStage=this.album.hasTable?stage:null;
         this.scene.life.tick(0,this.scene.lens);
@@ -496,7 +514,7 @@ export class FarmGame {
             this.album.refresh(stage,ready,!!guest,'off',false,look,-1,lit);
             this.teaCard.refresh(false,tea.mask,false,0);
         }
-        if(this.touring){
+        if(this.touring||this.trail.walking){
             for(const l of this.labels)l.node.active=false;
             return;
         }
@@ -738,6 +756,10 @@ export class FarmGame {
                 l.toggle();this.scene.position();this.slot=-1;
             },()=>{this.scene.reset();this.slot=-1;},!!task);
             this.fieldActions(now);
+            // The seed picker can leave an empty plot selected after Cancel.
+            // Hide the footpath only while a real field action occupies its band.
+            this.trail.show(!this.blocking&&!this.pending&&!this.talking&&
+                !this.buttons.some(b=>b.y< -210));
             const status=!p&&!this.follow&&!this.talking;
             if(status&&this.local.unread&&!this.online&&l.y===0)
                 this.control('notice-visit','伙伴来访  ›',0,211,140,()=>this.change('visits'),milk,40,16,'diary');

@@ -1,12 +1,22 @@
 import {assetManager,type AssetManager,Texture2D} from 'cc';
 
-// Bundle and decode requests are independent of the map transition and never block touch.
+// Bound each operation so a native callback that never arrives cannot pin
+// the shared loading promise. Late completions cannot replace a newer result.
+function request<T>(start:(done:(result:T|null)=>void)=>void):Promise<T|null>{
+    return new Promise<T|null>(resolve=>{
+        const timeout=setTimeout(()=>resolve(null),7000);
+        const done=(value:T|null)=>{clearTimeout(timeout);resolve(value);};
+        try{start(done);}catch{done(null);}
+    });
+}
+
+// Music and the farm share the same in-flight bundle request. A miss can be retried.
 let loading:Promise<AssetManager.Bundle|null>|null=null;
 export function orchard(){
     const cached=assetManager.getBundle('naiwa-orchard');
     if(cached)return Promise.resolve(cached);
     if(!loading){
-        loading=new Promise<AssetManager.Bundle|null>(resolve=>{
+        loading=request<AssetManager.Bundle>(resolve=>{
             assetManager.loadBundle('naiwa-orchard',(err,b)=>resolve(err?null:b));
         }).catch(()=>null).then(b=>{loading=null;return b;});
     }
@@ -15,9 +25,12 @@ export function orchard(){
 export function picnicTexture(receive:(texture:Texture2D|null)=>void){
     orchardTexture('picnic-grove',receive);
 }
-export function orchardTexture(asset:'milk-valley'|'picnic-grove',receive:(texture:Texture2D|null)=>void){
-    void orchard().then(b=>{
-        if(!b){receive(null);return;}
-        b.load(asset+'/texture',Texture2D,(e,t)=>receive(e?null:t));
-    });
+type OrchardArt='milk-valley'|'picnic-grove'|'back-meadow'|'barn-friends';
+export function orchardTexture(asset:OrchardArt,receive:(texture:Texture2D|null)=>void){
+    void orchard().then(bundle=>{
+        if(!bundle)return null;
+        return request<Texture2D>(resolve=>{
+            bundle.load(asset+'/texture',Texture2D,(error,texture)=>resolve(error||!texture?null:texture));
+        });
+    }).catch(()=>null).then(receive);
 }

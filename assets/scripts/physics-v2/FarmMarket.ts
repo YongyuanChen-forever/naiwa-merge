@@ -4,7 +4,7 @@ import {BAG_COST,CROPS,DOG_COST,DOG_DURATION,MAX_SEED_BUY,type Action} from './F
 import {dot,oval} from './FarmArt';
 import {cropIcon} from './FarmCrops';
 import type {FarmRanch} from './FarmRanch';
-import {animalArt} from './FarmAnimalArt';
+import {productArt} from './FarmAnimalArt';
 import {toolArt} from './FarmTools';
 import {SHOP_NAME,type FarmUI} from './FarmUI';
 
@@ -216,7 +216,7 @@ export class FarmMarket {
             const x=animals?81:-81,selected=animals===!!ranch;
             ui.box(x,178,155,45,wood,15);
             ui.box(x,181,150,41,selected?green:cream,13);
-            if(animals)animalArt(ui.g,x-47,182,0,34);
+            if(animals){productArt(ui.g,x-42,183,1,32);productArt(ui.g,x-54,178,0,22);}
             else seedPacket(ui.g,x-47,182,0,33);
             ui.word(animals?'牧场动物':'种子农具',x+17,181,105,18,selected?cream:coffee);
             if(!selected)ui.area(animals?'market-animals':'market-seeds',x,181,157,60,()=>ui.change(animals?'animals':'shop'));
