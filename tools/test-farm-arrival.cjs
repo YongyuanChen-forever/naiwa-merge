@@ -91,7 +91,7 @@ async function measure(browser, scenario) {
             await page.waitForFunction(() => maps.current === 'farm' && maps.farm.scene.ready);
             const read = () => page.evaluate(() => maps.farm.me);
             const before = await read();
-            await tap(31, 279);
+            await tap(144, -255); // take the sign beside the bridge
             await page.waitForFunction(() => maps.farm.buttons.some(b => b.id === 'ranch-retry'));
             await capture('retry');
             assert.ok(!await page.evaluate(() => maps.farm.buttons.some(b => b.id.startsWith('ranch-pen'))));

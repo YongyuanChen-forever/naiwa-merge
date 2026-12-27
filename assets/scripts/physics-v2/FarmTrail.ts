@@ -2,6 +2,7 @@ import {Graphics,Node} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {dot,oval} from './FarmArt';
+import {toolArt} from './FarmTools';
 import {productArt} from './FarmAnimalArt';
 import type {FarmScene} from './FarmScene';
 
@@ -34,6 +35,7 @@ function signboard(parent:Node){
 export class FarmTrail {
     private readonly sign:Node;
     private readonly post:Node;
+    private readonly alert:Node;
     private readonly board:Node;
     private readonly walker:Node;
     private readonly feet:Node;
@@ -59,6 +61,10 @@ export class FarmTrail {
             grass.quadraticCurveTo(x,h*.4,-5,-1);grass.fill();
         }
         this.board=signboard(this.sign);
+        this.alert=uiNode(this.board,'Ready');
+        const badge=this.alert.addComponent(Graphics);
+        dot(badge,0,0,10,'#80401A');dot(badge,0,1,9,'#FFDE61');
+        toolArt(badge,'check',0,1,14);this.alert.setPosition(24,13);
         this.walker=uiNode(scene.world,'Crossing');
         this.feet=uiNode(this.walker,'FootShadow');
         const shadow=this.feet.addComponent(Graphics);
@@ -67,7 +73,8 @@ export class FarmTrail {
         theme.mountPortrait(this.body,8,29,false,false);
         this.walker.active=this.sign.active=false;
     }
-    show(enabled:boolean){
+    show(enabled:boolean,ready=false){
+        this.alert.active=ready;
         this.sign.active=enabled&&!this.walking;
         // At 1.2× the bottom tabs cover the foot of the sign. Raise its face
         // and keep both the label and its hit area on the same world node.

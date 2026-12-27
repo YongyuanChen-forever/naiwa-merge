@@ -2,7 +2,7 @@
   "ver": "1.0.27",
   "importer": "image",
   "imported": true,
-  "uuid": "d650a636-ea2f-44ba-97be-f5b13179f61b",
+  "uuid": "3b8f69d1-7c1b-46bd-a46d-713059798810",
   "files": [
     ".jpg",
     ".json"
@@ -10,8 +10,8 @@
   "subMetas": {
     "6c48a": {
       "importer": "texture",
-      "uuid": "d650a636-ea2f-44ba-97be-f5b13179f61b@6c48a",
-      "displayName": "back-meadow",
+      "uuid": "3b8f69d1-7c1b-46bd-a46d-713059798810@6c48a",
+      "displayName": "valley-ranch",
       "id": "6c48a",
       "name": "texture",
       "userData": {
@@ -22,7 +22,7 @@
         "mipfilter": "none",
         "anisotropy": 0,
         "isUuid": true,
-        "imageUuidOrDatabaseUri": "d650a636-ea2f-44ba-97be-f5b13179f61b",
+        "imageUuidOrDatabaseUri": "3b8f69d1-7c1b-46bd-a46d-713059798810",
         "visible": false
       },
       "ver": "1.0.22",
@@ -37,6 +37,6 @@
     "type": "texture",
     "fixAlphaTransparencyArtifacts": false,
     "hasAlpha": false,
-    "redirect": "d650a636-ea2f-44ba-97be-f5b13179f61b@6c48a"
+    "redirect": "3b8f69d1-7c1b-46bd-a46d-713059798810@6c48a"
   }
 }

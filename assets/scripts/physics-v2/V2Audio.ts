@@ -5,6 +5,7 @@ import { orchard } from './FarmAssets';
 const TRACKS = {classic:'bgm',pool:'pool',star:'star',cue:'cue',sling:'sling',farm:'farm'} as const;
 type Track = keyof typeof TRACKS;
 const SFX_PATH = 'naiwa-sfx/';
+const MUSIC_GAIN = .22;
 const COLLISION_INTERVAL = 0.18;
 const COMBO_INTERVAL = 0.42;
 const FARM_CUES = ['farm_seed','farm_water','farm_harvest','farm_feed','farm_weed','farm_bug','farm_nav','farm_trade','farm_stamp'] as const;
@@ -39,11 +40,63 @@ const CUES = {
 } as const;
 
 type Cue = keyof typeof CUES;
+type FarmVoice = { source: AudioSource; hold: number };
 
 const RANK_CUES = [
     'merge_lv01', 'merge_lv02', 'merge_lv03', 'merge_lv04',
     'merge_lv05', 'merge_lv06', 'merge_lv07', 'merge_lv08',
 ] as const;
+
+// A loop has its own transport and switch. Keep the farm audible until the
+// platform player actually starts, including on a slow or missing subpackage.
+class YardLoop {
+    mix = 0;
+    private wanted = false;
+    private loading = false;
+    private clip?: AudioClip;
+    constructor(private readonly source: AudioSource, private readonly path: string, private readonly gain: number) {
+        source.loop = true;
+        source.volume = 0;
+    }
+    set(active: boolean, enabled: boolean) {
+        this.wanted = active && enabled;
+        if (!this.wanted) {
+            if (!enabled || this.mix === 0) this.stop();
+            return;
+        }
+        if (this.source.clip || this.loading) return;
+        if (this.clip) {
+            this.source.clip = this.clip;
+            this.source.play();
+            return;
+        }
+        this.loading = true;
+        void orchard().then(bundle => {
+            if (!bundle || !this.wanted) { this.loading = false; return; }
+            bundle.load(this.path, AudioClip, (error, clip) => {
+                this.loading = false;
+                if (error || !clip) return;
+                this.clip = clip;
+                // A late load may warm the cache, never replay a departed scene.
+                if (this.wanted) this.set(true, true);
+            });
+        }).catch(() => { this.loading = false; });
+    }
+    tick(dt: number) {
+        const level = this.wanted && this.source.playing ? 1 : 0;
+        if (level === this.mix) return;
+        this.mix = level ? Math.min(1, this.mix + dt / .95) : Math.max(0, this.mix - dt / .68);
+        this.source.volume = this.gain * this.mix;
+        if (!this.mix && !this.wanted) this.stop();
+    }
+    private stop() {
+        this.mix = 0;
+        if (!this.source.clip) return;
+        this.source.volume = 0;
+        this.source.stop();
+        this.source.clip = null;
+    }
+}
 
 export class V2Audio {
     private readonly source: AudioSource;
@@ -51,9 +104,12 @@ export class V2Audio {
     private readonly collisionSource: AudioSource;
     private activeSource: AudioSource | null = null;
     private readonly music: AudioSource;
+    private inYard = false;
+    private yardTheme?: YardLoop;
+    private yardWater?: YardLoop;
     private readonly clips: Partial<Record<Cue, AudioClip>> = {};
     private readonly farmLoading = new Set<Cue>();
-    private readonly farmVoices: { source: AudioSource; hold: number }[] = [];
+    private readonly farmVoices: FarmVoice[] = [];
     private farmCooldown = 0;
     private impactCooldown = 0;
     private billiardCooldown = 0;
@@ -86,7 +142,7 @@ export class V2Audio {
         this.music = musicNode.addComponent(AudioSource);
         this.music.playOnAwake = false;
         this.music.loop = true;
-        this.music.volume = .22;
+        this.music.volume = MUSIC_GAIN;
         for (const cue of Object.keys(CUES) as Cue[]) {
             if (cue.startsWith('farm_')) continue;
             if (cue === 'frog_laugh_source') {
@@ -114,6 +170,8 @@ export class V2Audio {
         this.musicRequested=false;
         this.music.stop();
         this.music.clip=null;
+        if (key !== 'farm') this.inYard = false;
+        this.syncYard();
         if (!key) return;
         const ready=(clip:AudioClip)=>{
             if(this.disposed)return;
@@ -161,6 +219,7 @@ export class V2Audio {
     get musicEnabled(): boolean { return this.allowMusic; }
     set musicEnabled(value: boolean) {
         this.allowMusic = value;
+        this.syncYard();
         this.syncMusic();
     }
 
@@ -168,15 +227,43 @@ export class V2Audio {
     set effectsEnabled(value: boolean) {
         this.allowEffects = value;
         if (!value) this.reset();
+        this.syncYard();
     }
 
     unlock(): void {
         if (this.unlocked) return;
         this.unlocked = true;
+        this.syncYard();
         this.syncMusic();
     }
 
+    setYard(active: boolean): void {
+        if (this.disposed || this.musicKey !== 'farm' || this.inYard === active) return;
+        this.inYard = active;
+        if (active) {
+            this.yardTheme ??= new YardLoop(this.createHotSource(this.source.node, 'YardMusic'), 'yard-evening', MUSIC_GAIN);
+            this.yardWater ??= new YardLoop(this.createHotSource(this.source.node, 'YardWater'), 'yard-river', .17);
+        }
+        this.syncYard();
+    }
+
+    private syncYard(): void {
+        const available = this.musicKey === 'farm' && !this.disposed && this.unlocked && !this.suspended;
+        this.yardTheme?.set(this.inYard, available && this.allowMusic);
+        this.yardWater?.set(this.inYard, available && this.allowEffects);
+    }
+
     tick(dt: number, sourceDelta = dt): void {
+        if (this.yardTheme && this.musicKey === 'farm') {
+            const previous = this.yardTheme.mix;
+            this.yardTheme.tick(dt);
+            this.yardWater?.tick(dt);
+            const current = this.yardTheme.mix;
+            if (previous !== current) {
+                this.music.volume = MUSIC_GAIN * (1 - current);
+                if (current === 1 || previous === 1) this.syncMusic();
+            }
+        }
         if (this.farmCooldown > 0) this.farmCooldown = Math.max(0, this.farmCooldown - dt);
         for (const voice of this.farmVoices) if (voice.hold > 0) voice.hold -= dt;
         this.impactCooldown = Math.max(0, this.impactCooldown - dt);
@@ -224,7 +311,7 @@ export class V2Audio {
         // Navigation never competes with actions and a batch makes one sound.
         const clip = this.clips[cue];
         if (!clip || this.farmCooldown > 0) return;
-        let free: typeof this.farmVoices[number] | undefined;
+        let free: FarmVoice | undefined;
         let busy = false;
         for (const voice of this.farmVoices) {
             if (voice.hold > 0 || voice.source.playing) busy = true;
@@ -331,12 +418,14 @@ export class V2Audio {
         if (this.suspended === suspended) return;
         this.suspended = suspended;
         if (suspended) this.reset();
+        this.syncYard();
         this.syncMusic();
     }
 
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        this.syncYard();
         this.tracks.clear();
         this.reset();
         this.music.stop();
@@ -352,7 +441,9 @@ export class V2Audio {
             this.selectTrack(this.musicKey);
             return;
         }
-        const shouldPlay = !this.disposed && !this.suspended && this.unlocked && this.allowMusic && this.music.clip !== null;
+        const mix = this.yardTheme?.mix ?? 0;
+        const shouldPlay = !this.disposed && !this.suspended && this.unlocked && this.allowMusic && this.music.clip !== null && mix < 1;
+        this.music.volume = shouldPlay ? MUSIC_GAIN * (1 - mix) : 0;
         if (shouldPlay === this.musicRequested) return;
         this.musicRequested = shouldPlay;
         if (shouldPlay) this.music.play();

@@ -1,6 +1,6 @@
 // Shared, server-clocked rules. Callers commit a snapshot only after the entire action succeeds.
 export const INITIAL_FIELDS=6,MAX_FIELDS=25;
-export const MAX_SEED_BUY=99,BAG_COST=5,DOG_COST=30,DOG_DURATION=3600000;
+export const MAX_SEED_BUY=99,BAG_COST=1,DOG_COST=30,DOG_DURATION=3600000;
 const LEVEL_BONUS=10;
 export const CROPS=[
     {name:'萝卜',time:30,cost:3,sell:2,xp:4,level:1,color:'#FF813D'},
@@ -27,6 +27,15 @@ export interface Plant {
 export interface Ticket {id:number;i:number;qty:number;price:number}
 export interface PicnicTask {needs:readonly {i:number;qty:number}[];price:number;xp:number}
 export interface Meal extends PicnicTask {name:string;id:number;products?:readonly {i:number;qty:number}[]}
+export interface FarmTask {
+    id:number;kind:'plant'|'harvest'|'water'|'login';crop:number;count:number;goal:number;
+    coins:number;xp:number;gems:number;claimed:boolean;level:number;
+}
+interface TaskProgress {
+    version:1;id:number;count:number;gems:number;
+    gathered?:number; // Matching harvests made before the planting reward was collected.
+    day:number;done:number;claimed:number; // Daily bit positions are the stable IDs below.
+}
 interface Yard {
     day:number;pick:number;rank:number;done:boolean;
     sources?:number; // Egg/milk availability when the order was accepted. Older orders had two choices.
@@ -51,6 +60,7 @@ export interface Farm {
     ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
     yard?:Yard; // Added on a successful write, never by reading an older save.
     ranch?:Ranch; // The first adoption creates the ranch in the same transaction as payment.
+    tasks?:TaskProgress; // Older saves start with no credit from previous harvests or log text.
 }
 export interface Action {
     type:string;slot?:number;crop?:number;
@@ -77,6 +87,84 @@ export const areaLevel=(n:number)=>n-4;
 export const areaCost=(n:number)=>(n-5)*55;
 export const feedAdvance=(p:Plant,now:number)=>p.fed?0:Math.max(0,Math.min(p.end-now,CROPS[p.crop].time*500));
 export const yieldOf=(p:Plant)=>4+Number(p.wet)+Number(p.cared)-Number(!!p.trouble)-p.taken.length;
+const DAILY_TASKS=[
+    {kind:'login',gems:1},{kind:'harvest',gems:2},{kind:'water',gems:2}
+] as const;
+// Finish a planting and a harvest for each crop. The first tour alone earns enough
+// XP to unlock each next crop. Later tours keep distinct claim IDs and fit six beds.
+function growthTask(id:number,count:number):FarmTask{
+    const pair=Math.floor((id-1)/2),crop=pair%CROPS.length,harvest=id%2===0;
+    const goal=Math.min(INITIAL_FIELDS,3+Math.floor(pair/CROPS.length));
+    return {id,kind:harvest?'harvest':'plant',crop,count,goal,level:CROPS[crop].level,claimed:false,
+        coins:goal*(4+crop*3+Number(harvest)),xp:6+2*crop+2*Number(harvest),gems:0};
+}
+export function validTasks(f:Farm):boolean{
+    const t=f.tasks;
+    if(t===undefined)return true;
+    if(!t||t.version!==1||!Number.isSafeInteger(t.id)||t.id<1||!Number.isSafeInteger(t.id+1)||
+        !Number.isInteger(t.count)||t.count<0||!Number.isInteger(t.day)||t.day<0||t.day>(f.yard?.day??-1)||
+        !Number.isInteger(t.done)||t.done<1||t.done>7||!(t.done&1)||
+        !Number.isInteger(t.claimed)||t.claimed<0||t.claimed>7||(t.claimed&t.done)!==t.claimed||
+        !Number.isSafeInteger(t.gems)||t.gems<0)return false;
+    const task=growthTask(t.id,t.count);
+    const earned=DAILY_TASKS.reduce((n,d,i)=>n+((t.claimed&(1<<i))?d.gems:0),0);
+    const gathered=t.gathered===undefined?0:t.gathered;
+    if(!Number.isInteger(gathered)||gathered<0||gathered>(task.kind==='plant'?t.count:0))return false;
+    const pairs=Math.floor((t.id-1)/2);
+    const past=3*pairs+Math.max(0,pairs-6)+Math.max(0,pairs-12)+Math.max(0,pairs-18);
+    return task.level<=f.level&&t.count<=task.goal&&t.gems<=5*t.day+earned&&
+        (!(t.done&2)||f.picked>0)&&f.picked>=past+(task.kind==='harvest'?t.count:gathered);
+}
+export function diamonds(f:Farm):number{return f.tasks?.gems??0;}
+function taskDate(f:Farm){return Math.max(f.day,f.yard?.day??-1,f.tasks?.day??-1);}
+// Never issue a replacement task or lose a receipt on a read or a clock rollback.
+function progressFor(f:Farm,day:number):TaskProgress{
+    const t=f.tasks;
+    if(t&&t.day===day)return t;
+    return {version:1,id:t?.id??1,count:t?.count??0,gathered:t?.gathered??0,gems:diamonds(f),day,done:1,claimed:0};
+}
+export function farmTasks(f:Farm,now:number):{day:number;blocked:boolean;main:FarmTask|null;daily:FarmTask[]}{
+    const day=dayOf(now),last=taskDate(f),blocked=!Number.isSafeInteger(now)||now<0||day<last;
+    const t=progressFor(f,Math.max(day,last));
+    const daily=DAILY_TASKS.map(({kind,gems},id)=>({id,kind,gems,level:1,crop:-1,
+        count:Number(!!(t.done&(1<<id))),goal:1,coins:0,xp:0,claimed:!!(t.claimed&(1<<id))}));
+    return {day,blocked,main:growthTask(t.id,t.count),daily};
+}
+function taskStep(f:Farm,kind:'plant'|'water'|'harvest',crop:number,now:number){
+    const day=dayOf(now),last=taskDate(f),t=progressFor(f,Math.max(day,last));
+    if(day>=last){
+        if(kind==='harvest')t.done|=2;
+        if(kind==='water')t.done|=4;
+    }
+    const task=growthTask(t.id,t.count);
+    if(kind===task.kind&&crop===task.crop&&t.count<task.goal)t.count++;
+    // Plant and harvest are one pair. A player may work the entire field
+    // before opening the board. Preserve those real picks, never old stock.
+    if(task.kind==='plant'&&kind==='harvest'&&crop===task.crop&&(t.gathered??0)<t.count)
+        t.gathered=(t.gathered??0)+1;
+    f.tasks=t;
+}
+function claimTask(f:Farm,a:Action,now:number){
+    const list=farmTasks(f,now);
+    requireRule(!list.blocked,'请校准设备日期');
+    requireRule(a.crop===list.day,'日期已更新，请重新查看任务');
+    const daily=a.type==='claimDaily',task=daily?list.daily.find(d=>d.id===a.slot):list.main;
+    requireRule(task&&task.id===a.slot&&Object.keys(a).every(k=>k==='type'||k==='slot'||k==='crop'),'任务已更新，请重新查看');
+    requireRule(!task.claimed,'这份奖励已领取');
+    requireRule(task.count===task.goal&&f.level>=task.level,'任务尚未完成');
+    const t=progressFor(f,list.day);
+    if(daily){
+        t.claimed|=1<<task.id;t.gems+=task.gems;f.tasks=t;
+        return note(f,'每日任务，钻石 +'+task.gems);
+    }
+    const xp=f.xp+task.xp,need=nextXp(f.level),up=xp>=need;
+    requireRule(Number.isSafeInteger(xp)&&f.xp<need&&Number.isSafeInteger(t.id+2),'成长记录异常');
+    requireRule(Number.isSafeInteger(f.coins+task.coins+(up?LEVEL_BONUS:0)),'金币数量超出上限');
+    requireRule(!up||Number.isSafeInteger(f.bags+1),'肥料数量超出上限');
+    t.id++;t.count=t.gathered??0;t.gathered=0;
+    f.tasks=t;f.coins+=task.coins;earn(f,task.xp);
+    return note(f,'成长任务，金币 +'+task.coins+'，种植经验 +'+task.xp);
+}
 function issue(id:number,level:number):Ticket{
     const n=CROPS.filter(c=>c.level<=level).length,i=id%n,qty=3+id%3;
     return {id,i,qty,price:qty*CROPS[i].sell*2+5};
@@ -392,6 +480,7 @@ function earn(f:Farm,n:number){
 }
 export function act(self:Farm,a:Action,now:number,other?:Farm,actorCode='邻居'):string {
     requireRule(other!==self,'不能访问自己的农场');requireRule(Number.isSafeInteger(now)&&now>=0,'农场时钟异常');
+    requireRule(validTasks(self),'农场任务存档异常');
     // Keep an older player's previously visible order even if this very action levels them up.
     // Apply defaults only after success. A rejected action must not dirty the old save.
     const before=order(self);
@@ -411,6 +500,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     };
     if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
     switch(a.type){
+        case 'claimGrowth':case 'claimDaily':return claimTask(f,a,now);
         case 'adopt':case 'feedAnimal':case 'collectAnimal':case 'sellProduct':return ranchAction(f,a,slot,now);
         case 'takeMeal':case 'serveMeal':return mealAction(f,a,now);
         case 'buyStyle':case 'wearStyle':return styleAction(f,slot,i,a.type==='buyStyle',now);
@@ -427,13 +517,17 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
             return (collect?'收获':water?'浇水':'播种')+'完成，共 '+pick.length+' 块田';
         }
         case 'daily':
+            requireRule(dayOf(now)>=taskDate(self),'请校准设备日期');
             requireRule(dayOf(now)>self.day,'今天的礼包已领过');self.day=dayOf(now);
             self.seeds[0]+=3;self.bags++;self.coins+=8;return note(self,'领取萝卜种子 ×3、肥料 ×1、金币 +8');
         case 'dog':
             requireRule(f.dogUntil<=now,'奶狗正在看家');pay(DOG_COST);f.dogUntil=now+DOG_DURATION;
             return note(f,'奶狗看家 1 小时，邻居仍可帮忙');
         case 'bag':
-            pay(BAG_COST);f.bags++;return '肥料 +1';
+            requireRule(a.cost===BAG_COST&&(a.qty===undefined||a.qty===1),'价格已更新，请重新确认');
+            requireRule(f.tasks&&f.tasks.gems>=BAG_COST,'钻石不足，去做每日任务');
+            requireRule(Number.isSafeInteger(f.bags+1),'肥料数量超出上限');
+            f.tasks.gems-=BAG_COST;f.bags++;return note(f,'肥料 +1，钻石 -'+BAG_COST);
         case 'expand':{
             const n=f.plots.length;
             requireRule(n<MAX_FIELDS,'土地已全部开垦');
@@ -464,6 +558,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
                 f.seeds[i]--;
             }
             f.plots[slot]=cropAt(f,i,now,slot);
+            taskStep(self,'plant',i,now);
             return '种下'+c.name+'，点地块可以照料';
     }
     requireRule(Number.isInteger(slot)&&p,'这块地没有作物');
@@ -471,6 +566,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     if(a.type==='harvest'){
         requireRule(ripe,'还没成熟');const n=yieldOf(p);
         f.stock[p.crop]+=n;f.plots[slot]=null;f.picked++;earn(f,crop.xp);
+        taskStep(self,'harvest',p.crop,now);
         return note(f,'收获'+crop.name+' ×'+n+'，经验 +'+crop.xp);
     }
     if(a.type==='steal'){
@@ -487,6 +583,8 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     if(a.type==='water'){
         requireRule(!p.wet,'这茬浇过水了');p.wet=true;
         p.end=Math.max(now,p.end-crop.time*150);msg='浇水';
+        // Only the actor gets credit. A neighbor's automatic visit cannot complete our task.
+        taskStep(self,'water',p.crop,now);
     }else if(a.type==='feed'){
         requireRule(!p.fed,'这茬施过肥了');requireRule(f.bags>0,'去商店补充肥料');
         f.bags--;p.end-=feedAdvance(p,now);p.fed=true;msg='施肥';

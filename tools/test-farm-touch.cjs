@@ -221,7 +221,8 @@ async function lastBag({ page, go, hit, read, button }) {
     await go(1);
     await hit('plot-detail-1');
     await hit('refill-bag');
-    await button('market-confirm-bag');
+    await button('market-tasks');
+    assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'market-confirm-bag')));
     await hit('market-cancel');
     assert.equal((await read()).coins, fed.coins);
     assert.equal((await read()).bags, 0);
@@ -759,6 +760,15 @@ async function riverFull({ page, hit, read, drag }) {
     assert.deepEqual(await read(), before);
 }
 
+async function enterPasture(page, drag) {
+    assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'sign-ranch')));
+    await drag([144, -255]);
+    await page.waitForFunction(() => farm().page === 'ranch' && farm().ranch.scene.ready, null, { timeout: 6500 });
+    const ids = await page.evaluate(() => farm().buttons.map(b => b.id));
+    assert.ok(!ids.some(id => id.startsWith('ranch-zone-')));
+    assert.equal(ids.filter(id => id.startsWith('ranch-pen-')).length, 4);
+}
+
 async function crossBridge({ page, drag, hit, read, camera }) {
     const before = await read();
     const walking = () => page.evaluate(() => farm().trail.walking);
@@ -791,7 +801,7 @@ async function crossBridge({ page, drag, hit, read, camera }) {
     await drag([75, -240]);
     await arrived();
     await hit('tab0');
-    await hit('sign-ranch');
+    await enterPasture(page, drag);
     assert.equal(await page.evaluate(() => farm().page), 'ranch');
     await hit('tab0');
     assert.deepEqual(await read(), before);
@@ -864,8 +874,8 @@ async function ranchLocked({ page, hit, read }) {
     assert.deepEqual(await read(), before, 'browsing must not write a ranch into an older save');
 }
 
-async function ranchReserved({ page, hit, go, read }) {
-    await hit('sign-ranch');
+async function ranchReserved({ page, hit, go, read, drag }) {
+    await enterPasture(page, drag);
     await hit('ranch-pen-0');
     await page.evaluate(() => advance(400));
     await hit('market-animal-0');
@@ -876,7 +886,7 @@ async function ranchReserved({ page, hit, go, read }) {
     assert.deepEqual(await page.evaluate(() => [farm().page, farm().slot, farm().follow]), ['land', 5, null]);
     assert.deepEqual(await read(), adopted, 'all three carrots are reserved, only highlight the ripe crop');
     await go(5);
-    await hit('sign-ranch');
+    await enterPasture(page, drag);
     await hit('ranch-pen-0');
     const harvested = await read();
     assert.equal(harvested.stock[0], 7);
@@ -920,8 +930,9 @@ async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
         await next();
         if (i === 1) {
             const beforeFeed = await read();
-            await drag([48, -90]); // the cow
-            await drag([80, -90]);
+            const [x,y] = await button('ranch-pen-1');
+            await drag([x,y]);
+            await drag([x-28,y]); // a nearby second tap must not pay
             await button('ranch-confirm');
             assert.deepEqual(await read(), beforeFeed);
         } else await hit('ranch-pen-0');
@@ -935,7 +946,7 @@ async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
     assert.ok(fed.ranch.pens.every(p => p.readyAt > epoch && !p.stock));
     await page.evaluate(() => advance(61000));
     await hit('tab0');
-    await hit('sign-ranch');
+    await enterPasture(page, drag);
     await twice('ranch-pen-0');
     await hit('ranch-pen-1');
     assert.deepEqual((await read()).ranch.pens.map(p => p.stock), [1, 0]);
@@ -960,21 +971,18 @@ async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
     assert.equal(sold.ranch.revision, 8, 'each of the four actions per animal commits once');
 }
 
-async function ranchHills({ page, hit, read, button, hold, release }) {
+async function ranchHills({ page, hit, read, button, hold, release, drag }) {
     const before = await read();
     await hit('farm-levels');
     await hit('levels-close');
     assert.deepEqual(await read(), before);
-    await hit('sign-ranch');
-    await hit('ranch-zone-1');
+    await enterPasture(page, drag);
     await page.waitForFunction(() => farm().ranch.scene.ready);
     await hit('ranch-pen-3');
     await hit('levels-close');
     assert.deepEqual(await read(), before, 'no spending or save upgrade when inspecting a locked sheep');
-    await hit('ranch-zone-0');
     await hit('ranch-pen-0');
     assert.equal((await read()).ranch.collected, 8);
-    await hit('ranch-zone-1');
     for (const i of [2, 3]) {
         const previous = await read();
         await hit('ranch-action-' + i);
@@ -992,12 +1000,13 @@ async function ranchHills({ page, hit, read, button, hold, release }) {
         return [a.position.x, a.position.y];
     }));
     const start = await position();
+    assert.equal(start.length,4);
     await page.waitForFunction(start => farm().ranch.scene.sprites.every((s, i) =>
         Math.abs(s.node.parent.position.x - start[i][0]) > 6), start, { timeout: 9500 });
     const moving = await position();
     for (const i of [2, 3]) {
         const where = await button('ranch-pen-' + i);
-        assert.ok(Math.abs(where[0] - moving[i - 2][0]) < 5, 'hit follows walking sprite');
+        assert.ok(Math.abs(where[0] - moving[i][0]) < 5, 'hit follows walking sprite');
     }
     for (const i of [2, 3]) {
         await hold(await button('ranch-pen-' + i));
@@ -1009,10 +1018,9 @@ async function ranchHills({ page, hit, read, button, hold, release }) {
     }
     assert.equal((await read()).ranch.collected, 8);
     await page.evaluate(() => advance(301000));
-    await hit('ranch-zone-0');
     await hit('tab0');
-    await hit('sign-ranch');
-    await button('ranch-pen-2'); // ripe duck egg on the sign must take us to that paddock.
+    await enterPasture(page, drag);
+    await button('ranch-pen-2'); // all four houses stay on this same screen
     await hit('tab2');
     await hit('stock-products-2');
     for (const i of [2, 3]) await hit('ranch-pen-' + i);
@@ -1100,6 +1108,133 @@ async function expandEstate({ page, read, hit, go, field, button }) {
     assert.equal((await read()).plots[24].wet, true);
 }
 
+async function stableCare({ page, hit, button, go, read, drag }) {
+    const before=await read();
+    await hit('sign-tasks');await hit('task-daily-1');
+    assert.equal(await page.evaluate(()=>farm().slot),1,'guide chooses the soonest harvest');
+    assert.deepEqual(await read(),before);
+    await go(0);
+    const initial=await button('quick-feed-0');
+    await button('batch-irrigate');
+    await page.evaluate(()=>advance(12000));
+    await page.waitForFunction(()=>!farm().buttons.some(b=>b.id==='batch-irrigate'));
+    assert.deepEqual(await button('quick-feed-0'),initial,'ripening cannot move fertilizer under the water button');
+    await drag([55,-252]);
+    assert.equal((await read()).bags,before.bags);
+}
+
+async function yardAmbience({ page, hit, read, drag }) {
+    const before = await read();
+    const waitForMix = async () => page.waitForFunction(() => {
+        const a = farm().audio;
+        return a.inYard && a.yardTheme?.mix === 1 && a.yardWater?.mix === 1;
+    }, null, { timeout: 9000 });
+    const state = () => page.evaluate(() => {
+        const f = farm(), a = f.audio;
+        return [f.scene.world.getChildByName('YardLight').activeInHierarchy,
+            !!a.yardTheme?.source.clip, !!a.yardWater?.source.clip, a.musicRequested];
+    });
+    await hit('sign-yard');
+    await waitForMix();
+    assert.deepEqual(await state(),[true,true,true,false]);
+    await hit('settings'); await hit('audio-music');
+    assert.deepEqual(await state(),[true,false,true,false]);
+    await hit('audio-effects');
+    assert.deepEqual(await state(),[true,false,false,false]);
+    await page.evaluate(() => advance(500));
+    await hit('audio-effects'); await hit('audio-music'); await hit('close-settings');
+    await waitForMix();
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    assert.deepEqual((await state()).slice(1),[false,false,false]);
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    await waitForMix();
+    await hit('yard-view');
+    assert.deepEqual(await state(),[true,true,true,false]);
+    await hit('lens-reset');
+    await page.waitForFunction(() => !farm().audio.yardTheme.mix && !farm().audio.yardWater.mix);
+    assert.deepEqual(await state(),[false,false,false,true]);
+    await drag([0,-185],[0,80]);
+    await waitForMix();
+    await hit('tab2');
+    await page.waitForFunction(() => !farm().audio.yardTheme.mix);
+    assert.deepEqual(await state(),[false,false,false,true]);
+    assert.deepEqual(await read(),before,'lights and audio must not change farm resources');
+}
+
+async function taskCycle({ page, read, go, hit, drag, button, hold, release }) {
+    const before = await read();
+    const next = () => page.evaluate(() => advance(420));
+    const twice = async id => { const pt = await button(id); await drag(pt); await drag(pt); };
+    const ids = () => page.evaluate(() => farm().buttons.map(b => b.id));
+    await go(6);
+    assert.ok(!(await ids()).includes('expand-6'));
+    await hit('expand-tasks');
+    await button('task-daily-0');
+    await hit('task-growth');
+    assert.deepEqual(await read(),before,'view and go never sow or pay');
+    assert.deepEqual(await page.evaluate(() => [farm().page,farm().follow,farm().seed]),['land','plant',0]);
+    for (const i of [0,1,2]) await go(i);
+    const planted = await read();
+    assert.deepEqual([planted.tasks.id,planted.tasks.count,planted.tasks.gems],[1,3,0]);
+    await hit('sign-tasks');
+    await twice('task-growth');
+    const rewarded = await read();
+    assert.deepEqual([rewarded.coins,rewarded.xp,rewarded.tasks.id],[before.coins+12,before.xp+6,2]);
+    await hit('task-daily-2');
+    await go(0);
+    await hit('quick-feed-0');
+    assert.ok(!(await ids()).includes('market-confirm-bag'));
+    await hit('market-tasks');
+    await twice('task-daily-0');
+    await twice('task-daily-2');
+    assert.equal((await read()).tasks.gems,3);
+    await hit('task-fertilizer'); await hit('market-cancel');
+    assert.equal((await read()).tasks.gems,3);
+    await next(); await hit('market-bag'); await twice('market-confirm-bag');
+    const bought = await read();
+    assert.deepEqual([bought.tasks.gems,bought.coins,bought.bags,bought.plots[0].fed],[2,rewarded.coins,1,false]);
+    await hit('tab0'); await go(1); await button('care-water-1'); await button('care-bug-1');
+    await hold(await button('care-feed-1'));
+    await page.evaluate(() => { engine.game.emit(engine.Game.EVENT_HIDE);engine.game.emit(engine.Game.EVENT_SHOW); });
+    await release();
+    assert.deepEqual(await read(),bought);
+    await next(); await go(1); await twice('care-feed-1');
+    const used = await read();
+    assert.deepEqual([used.bags,used.tasks.gems,used.plots[1].fed,used.plots[1].wet,used.plots[1].trouble],[0,2,true,false,'bug']);
+    await page.evaluate(() => advance(32000));
+    await hit('tab0'); await go(0); await hit('batch-reap'); await hit('sign-tasks');
+    assert.equal((await read()).tasks.count,3);
+    await twice('task-growth'); await twice('task-daily-1');
+    const done = await read();
+    assert.deepEqual([done.tasks.id,done.tasks.claimed,done.tasks.gems,done.level],[3,7,4,2]);
+    assert.equal(done.coins,before.coins+12+15+10);
+    await hit('tasks-back'); await go(6); await twice('expand-6');
+    const expanded=await read();
+    assert.deepEqual([expanded.plots.length,expanded.coins,expanded.tasks.gems],[7,done.coins-55,4]);
+    await hit('sign-tasks');
+    assert.ok(!(await ids()).some(id=>id.startsWith('task-daily-')));
+    await hit('task-fertilizer');
+    for(let i=0;i<4;i++){
+        if(i)await hit('market-bag');
+        await hit('market-confirm-bag');
+        await next();
+    }
+    assert.deepEqual([(await read()).tasks.gems,(await read()).coins],[0,expanded.coins]);
+    await hit('market-bag');
+    assert.ok(!(await ids()).includes('market-tasks'),'no dead end after spending the daily allowance');
+    assert.ok(!(await ids()).includes('market-confirm-bag'));
+    await hit('market-cancel');await hit('tab0');await hit('sign-tasks');
+    assert.ok(!(await ids()).includes('task-fertilizer'));
+    await page.evaluate(() => advance(86400000));
+    await page.waitForFunction(() => farm().buttons.some(b=>b.id==='task-daily-0'));
+    await hold(await button('task-daily-0'));
+    await page.evaluate(() => advance(86400000));
+    await release();
+    assert.equal((await read()).tasks.gems,0,'old date button cannot claim a new day');
+    await next();await hit('task-daily-0');
+    assert.equal((await read()).tasks.gems,1);
+}
+
 async function main() {
     assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
         'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
@@ -1113,6 +1248,11 @@ async function main() {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
         const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
         const item = (crop, ms) => ({ ...sprout(), crop, start: epoch - 70000, end: epoch + ms });
+        await exercise(browser, origin, 320, 568, save(6,{level:1,coins:40,bags:0}), taskCycle);
+        await exercise(browser, origin, 390, 844, save(6, {level: 6, plots: [
+            item(5,14330000), {...sprout(),start:epoch-20000,end:epoch+10000},item(5,14330000),null,null,null
+        ]}), stableCare);
+        await exercise(browser, origin, 390, 844, save(9,picnic), yardAmbience);
         const pens = [{ owned: true, readyAt: epoch - 5000, stock: 0 }, { owned: true, readyAt: 0, stock: 0 }];
         await exercise(browser, origin, 320, 568, save(9, { level: 3, coins: 274, stock: [4, 5, 2, 3, 0, 0],
             ranch: { version: 1, at: epoch, revision: 17, collected: 7, pens } }), ranchHills);

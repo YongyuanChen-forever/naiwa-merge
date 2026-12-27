@@ -1,15 +1,112 @@
 import {Graphics,Node} from 'cc';
 import {paint,uiNode} from '../render/UIPrimitives';
 import {decorOpen,STYLE_COSTS,yardOf} from './FarmCore';
-import {dot} from './FarmArt';
+import {dot,oval} from './FarmArt';
 import {paintSample} from './FarmDecor';
-import {yardView,YARD_X} from './FarmLens';
+import {PICNIC_SITE,yardBase,yardView,YARD_X} from './FarmLens';
 import type {FarmUI} from './FarmUI';
 
 const milk='#FFFBEB',brown='#754320',green='#287554',honey='#FFD364';
 const spots=['桌布','花架','路灯'];
 const styles=[['红格','海浪','星夜'],['雏菊','蔷薇','向日葵'],['暖铜','萤火','星月']];
 const spacing=112;
+
+// Paint light on the ground below RiverPicnic. The lamp, table, guests and
+// touch targets all stay in their existing order above it.
+class YardLight {
+    private readonly tint:Graphics;
+    private readonly pool:Graphics;
+    private readonly motes:Node[]=[];
+    private readonly ripples:Node[]=[];
+    private lamp=-1;
+    private night=-1;
+    private now=0;
+    private elapsed=0;
+    constructor(world:Node){
+        this.tint=uiNode(world,'YardLight').addComponent(Graphics);
+        const root=this.tint.node;
+        root.active=false;
+        this.pool=uiNode(root,'LampPool').addComponent(Graphics);
+        this.pool.node.setPosition(PICNIC_SITE.x+YARD_X[2],yardBase);
+        for(let i=0;i<5;i++){
+            const g=uiNode(root,'Firefly').addComponent(Graphics);
+            oval(g,0,0,6,6,'#E4FF78',45);
+            oval(g,0,0,3.3,3.3,'#FFF468',120);
+            dot(g,0,0,1.55,'#FFFFE7');
+            this.motes.push(g.node);
+        }
+        // Two open stretches of water between the lily, near bank and bridge.
+        for(const [x,y] of [[-111,-286],[-29,-297]]){
+            const g=uiNode(root,'RiverGleam').addComponent(Graphics);
+            g.node.setPosition(x,y);
+            oval(g,0,0,12,1.6,'#FFF1AF',88);
+            oval(g,0,0,7,.9,'#FFFFE8',216);
+            oval(g,4,-3,3,.7,'#FFFFEB',187);
+            this.ripples.push(g.node);
+        }
+    }
+    set(active:boolean,lamp:number,now:number){
+        this.tint.node.active=active;
+        if(!active)return;
+        this.now=now;
+        if(this.lamp!==lamp){this.lamp=lamp;this.night=-1;}
+        this.tick(0);
+    }
+    private paintLight(night:number){
+        this.night=night;
+        const g=this.tint;
+        g.clear();
+        // Amber at sunset and sunrise, soft blue at night. Keep portraits
+        // and labels out of this tint, even when the camera has been dragged.
+        g.fillColor=paint('#FFB24A',Math.round(9+18*Math.sin(night*Math.PI)));
+        g.rect(-1200,-1400,2400,2800);g.fill();
+        if(night){
+            g.fillColor=paint('#1A2358',Math.round(night*74));
+            g.rect(-1200,-1400,2400,2800);g.fill();
+        }
+        const pool=this.pool;
+        pool.node.active=this.lamp>=0;
+        if(!pool.node.active)return;
+        pool.clear();
+        const color=['#FFCA55','#B0FFAC','#FFE8A1'][this.lamp];
+        // Light falls on the ground around the foot and behind the glass.
+        for(let i=6;i>0;i--){
+            const a=Math.round((8-i)*(2+night*4));
+            oval(pool,-4,-2,13+i*6,5+i*2.6,color,a);
+            oval(pool,0,43,13+i*6,13+i*6,color,a);
+        }
+    }
+    tick(dt:number){
+        if(!this.tint.node.active)return;
+        const step=Math.min(.08,Math.max(0,dt));
+        this.now+=step*1000;
+        const t=this.elapsed+=step;
+        // Use the same UTC+8 clock as the farm day. Quantise the tint so
+        // the ground and lamp meshes stay cached for minutes at a time.
+        const h=(this.now/3600000+8)%24;
+        const night=Math.round(40*Math.min(1,Math.max(0,(Math.abs(h-12)-5)/2)))/40;
+        if(night!==this.night)this.paintLight(night);
+        if(this.pool.node.active){
+            const pulse=1+.035*Math.sin(t*2.4);
+            this.pool.node.setScale(pulse,pulse,1);
+        }
+        for(let i=0;i<this.motes.length;i++){
+            const n=this.motes[i],a=t*.76+i*2.4;
+            const fade=Math.max(0,Math.sin(t*1.35+i*4.1));
+            const scale=fade*(i<2?.62+.55*night:night);
+            n.active=scale>.08;
+            if(!n.active)continue;
+            const side=i%2?1:-1;
+            n.setPosition(PICNIC_SITE.x+side*(79+16*(i%3))+12*Math.sin(a),
+                yardBase+56+7*i+8*Math.cos(a*1.43));
+            n.setScale(scale,scale,1);
+        }
+        for(let i=0;i<this.ripples.length;i++){
+            const s=.56+.44*Math.sin(t*1.9+i*3.1);
+            this.ripples[i].setScale(s,.55+.55*s,1);
+        }
+    }
+}
 
 interface Selection {
     spot:number;sample:number;confirm:string;
@@ -21,15 +118,19 @@ interface Selection {
 // Samples reuse the exact world artwork. All uncommitted changes stay in the
 // caller's view state. Only the final explicit action can touch the farm book.
 export class FarmYard {
+    private readonly lighting:YardLight;
     private readonly root:Node;
     private readonly models:Graphics[]=[];
     private shown=-1;
-    constructor(parent:Node){
+    constructor(parent:Node,world:Node){
+        this.lighting=new YardLight(world);
         this.root=uiNode(parent,'YardSamples');
         for(let i=0;i<3;i++)this.models.push(uiNode(this.root,'Sample'+i).addComponent(Graphics));
         this.hide();
     }
     hide(){this.root.active=false;}
+    light(active:boolean,lamp:number,now:number){this.lighting.set(active,lamp,now);}
+    tick(dt:number){this.lighting.tick(dt);}
     private show(k:number){
         this.root.active=true;
         if(k===this.shown)return;

@@ -1,6 +1,6 @@
 import type {Graphics} from 'cc';
 import {fillBox,paint} from '../render/UIPrimitives';
-import {BAG_COST,CROPS,DOG_COST,DOG_DURATION,MAX_SEED_BUY,type Action} from './FarmCore';
+import {diamonds,farmTasks,BAG_COST,CROPS,DOG_COST,DOG_DURATION,MAX_SEED_BUY,type Action} from './FarmCore';
 import {dot,oval} from './FarmArt';
 import {cropIcon} from './FarmCrops';
 import type {FarmRanch} from './FarmRanch';
@@ -299,7 +299,7 @@ export class FarmMarket {
             if(active)ui.word('奶狗守田中',x,y,139,16,green);
             else {
                 ui.word(dog?'守田 '+duration(DOG_DURATION/1000):'肥料 1 袋',x-26,y,87,15,coffee);
-                toolArt(g,'coin',x+29,y,21);
+                toolArt(g,dog?'coin':'gem',x+29,y,21);
                 ui.word(String(dog?DOG_COST:BAG_COST),x+53,y,31,17,coffee);
             }
         }
@@ -363,8 +363,8 @@ export class FarmMarket {
             ui.face(1,-119,y-.5,.91);
         }else if(sheet.mode==='bag'){
             action={type:'bag',cost:BAG_COST};cost=BAG_COST;
-            name='肥料 · 已有 '+me.bags+' 袋';detail='每袋可给一块田施肥一次';
-            button='买 1 袋 · '+cost+' 金币';
+            name='肥料 · 库存 '+me.bags+' 袋';detail='加快成熟，每茬限用 1 袋';
+            button='买 1 袋 · '+cost+' 钻石';
             toolArt(g,'bag',-119,y,61);
         }else{
             const crop=sheet.crop,c=CROPS[crop],stock=me.seeds[crop];
@@ -398,9 +398,19 @@ export class FarmMarket {
             checkoutButton(ui,'market-cancel','返回',0,224,()=>this.reset());
             return;
         }
-        const enough=me.coins>=cost;
-        ui.word('余额 '+me.coins+' 金币'+(enough?'':' · 差 '+(cost-me.coins)+'，可去仓库卖菜'),0,-285,316,15,enough?wood:'#A0421B');
+        const gems=sheet.mode==='bag',enough=(gems?diamonds(me):me.coins)>=cost;
+        if(gems){
+            toolArt(g,'gem',enough?-51:-99,-283,25);
+            ui.word('现有 '+diamonds(me)+' 钻石'+(enough?'':' · 每袋 '+cost+' 钻石'),enough?15:19,-283,217,16,'#1F5179');
+        }else ui.word('余额 '+me.coins+' 金币'+(enough?'':' · 差 '+(cost-me.coins)+'，可去仓库卖菜'),0,-285,316,15,enough?wood:'#A0421B');
         checkoutButton(ui,'market-cancel','取消',-119,86,()=>this.reset());
+        if(gems&&!enough){
+            const {daily,blocked}=farmTasks(me,ui.now);
+            if(blocked||daily.every(t=>t.claimed)){
+                ui.word(blocked?'请先校准设备时间':'今日已领完，明日再来',46,-327,218,16,coffee);
+            }else checkoutButton(ui,'market-tasks','做每日任务领钻石',46,227,()=>ui.change('tasks'),true);
+            return;
+        }
         if(!enough){
             ui.box(46,-327,227,54,'#E7E3D1',14);ui.word(button,46,-327,217,17,'#686550');
             return;

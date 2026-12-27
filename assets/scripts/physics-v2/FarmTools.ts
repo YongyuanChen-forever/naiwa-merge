@@ -220,6 +220,13 @@ export function toolArt(g:Graphics,id:string,x:number,y:number,size:number):void
         case 'zoomIn':case 'zoomOut':case 'reset':return lens(b,id);
         case 'music':return music(b);
         case 'sound':case 'mute':return sound(b,id==='mute');
+        case 'gem':
+            b.path('#255180',0,-16,5,-9,13,9,13,16,5,0,-14);
+            b.path('#4191DC',0,-13,5,-8,11,8,11,13,5,0,-10);
+            b.path('#AEF7FF',0,-13,5,-8,11,8,11,13,5);
+            b.path('#5CDAF5',0,-6,5,0,11,6,5,0,-10);
+            b.path('#F5FFFF',0,-11,5,-8,10,-3,10,-6,5);
+            b.path('#E7FFFF',1.3,-13,5,13,5);return;
         case 'coin':return b.coin(0,0,15);
         case 'sell':case 'sellAll':case 'sellExtra':b.coin(-5,3,11);b.coin(4,-4,11);return;
         case 'check':b.path(ivy,7,-12,0,-4,-9,13,9);b.path(lime,3,-12,0,-4,-9,13,9);return;

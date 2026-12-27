@@ -24,7 +24,7 @@ function current(name) {
     return loaded;
 }
 const { act, makeFarm, CROPS, MAX_FIELDS, INITIAL_FIELDS, MAX_SEED_BUY, DOG_COST, DOG_DURATION, BAG_COST,
-    LIVESTOCK, penOf, spareFeed, ranchQuote, husbandry, reservedProduct, sellableProduct,
+    LIVESTOCK, penOf, spareFeed, ranchQuote, husbandry, reservedProduct, sellableProduct, farmTasks, diamonds,
     areaLevel, areaCost, feedAdvance, order, deliveryImpact, reservedStock, extraValue, saleQuote, dailyMenu, dayOf, yieldOf } = current('FarmCore');
 const { FarmBook, validFarm, teaOf } = current('FarmBook');
 const { FARM_ORIGIN } = current('FarmOnline');
@@ -35,6 +35,9 @@ const seed = (slot, crop = 0) => ({ type: 'plant', slot, crop });
 const buy = (qty, crop = 0) => ({ type: 'buy', qty, crop, cost: CROPS[crop].cost * qty });
 const buyPlant = { type: 'buyPlant', slot: 0, crop: 0, cost: 3 };
 const expand = slot => ({ type: 'expand', slot, cost: areaCost(slot) });
+const claim = (slot, now = T, type = 'claimDaily') => ({ type, slot, crop: dayOf(now) });
+const growth = (slot, now = T) => claim(slot, now, 'claimGrowth');
+const bag = { type: 'bag', cost: BAG_COST };
 const sale = (f, type, crop) => ({ type, crop, slot: dayOf(T), quote: saleQuote(f, T) });
 function denied(f, a, reason, now = T, target) {
     const before = structuredClone([f, target]);
@@ -582,6 +585,226 @@ test('insects and weeds can be cleared before or after watering without losing t
     }
 });
 
+test('legacy farm task previews are pure, with fresh objectives and a separate gift', () => {
+    const p = fixture(f => {
+        f.picked = 20; f.stock[0] = 40; f.log = ['收获萝卜 ×4', '每日任务，钻石 +1'];
+        delete f.ticket; delete f.picnic;
+    });
+    const book = new FarmBook(p, T), f = book.data.self, saved = structuredClone(f);
+    const { main, daily, day, blocked } = farmTasks(f, T);
+    assert.deepEqual([day, blocked, diamonds(f)], [dayOf(T), false, 0]);
+    assert.deepEqual(main, { id: 1, kind: 'plant', crop: 0, count: 0, goal: 3,
+        level: 1, coins: 12, xp: 6, gems: 0, claimed: false });
+    assert.deepEqual(daily.map(d => [d.id, d.kind, d.count, d.goal, d.gems, d.claimed]), [
+        [0, 'login', 1, 1, 1, false], [1, 'harvest', 0, 1, 2, false], [2, 'water', 0, 1, 2, false],
+    ]);
+    main.count = 3; daily[1].count = 1;
+    assert.match(book.play(growth(1), T), /尚未完成/);
+    assert.match(book.play(claim(1), T), /尚未完成/);
+    assert.match(book.play(bag, T), /钻石不足/);
+    assert.deepEqual(book.data.self, saved);
+    assert.equal(p.writes, 0);
+    book.play({ type: 'daily' }, T);
+    book.play(claim(0), T);
+    const opened = new FarmBook(p, T), next = opened.data.self;
+    assert.deepEqual([next.coins, next.bags, next.seeds[0], next.stock[0], next.picked, diamonds(next)],
+        [48, 3, 9, 40, 20, 1]);
+    assert.match(opened.play({ type: 'daily' }, T), /领过/);
+    assert.match(opened.play(claim(0), T), /已领取/);
+    assert.equal(p.writes, 2);
+});
+
+test('only successful plantings count, including stock, single refills and full-field sowing', () => {
+    const f = makeFarm(T), main = () => farmTasks(f, T).main;
+    f.seeds[0] = 1;
+    act(f, seed(1, 1), T);
+    assert.equal(main().count, 0);
+    act(f, seed(2), T);
+    denied(f, seed(3), /补货/);
+    assert.equal(main().count, 1);
+    act(f, buyPlant, T);
+    assert.equal(main().count, 2);
+    denied(f, { type: 'sow', crop: 0 }, /种子/);
+    act(f, { ...buy(3), forSow: true }, T);
+    assert.equal(main().count, 2);
+    act(f, { type: 'sow', crop: 0 }, T);
+    assert.equal(main().count, 3);
+    assert.equal(f.coins, 28);
+    act(f, growth(1), T);
+    denied(f, growth(1), /更新/);
+    assert.deepEqual([f.coins, f.xp, main().id, main().count], [40, 6, 2, 0]);
+    act(f, { type: 'irrigate' }, T);
+    assert.deepEqual(farmTasks(f, T).daily.map(d => d.count), [1, 0, 1]);
+    denied(f, { type: 'irrigate' }, /浇水/);
+    act(f, { type: 'harvest', slot: 1 }, T+90000);
+    assert.equal(main().count, 0, 'harvesting a tomato does not count as a radish');
+    act(f, { type: 'reap' }, T+90000);
+    assert.equal(main().count, 3, 'five beds cap at three, the yield is not the count');
+    for (const id of [1, 0, 2]) {
+        act(f, claim(id), T+90000);
+        denied(f, claim(id), /已领取/, T+90000);
+    }
+    assert.equal(diamonds(f), 5);
+    assert.equal(farmTasks(f, T).daily.every(d => d.claimed), true);
+});
+
+test('early harvests carry to the paired task after reload and midnight, once only', () => {
+    const p = port(), book = new FarmBook(p, T);
+    book.play({type:'sow', crop:0}, T);
+    book.play({type:'reap'}, T+31000);
+    const fresh = new FarmBook(p, midnight);
+    assert.equal(fresh.data.self.picked, 6);
+    fresh.play(growth(1, midnight), midnight);
+    assert.equal(farmTasks(fresh.data.self, midnight).main.count, 3);
+    fresh.play(growth(2, midnight), midnight);
+    const next = new FarmBook(p, midnight).data.self;
+    assert.deepEqual([next.tasks.id, next.tasks.count, next.tasks.gathered, next.stock[1]],[3,0,0,0]);
+    denied(next, growth(2, midnight), /更新/, midnight);
+});
+
+test('five tours of growth goals unlock from a fresh farm with six beds and no gifted coins', () => {
+    const f = makeFarm(T);
+    let now = T;
+    for (let id = 1; id <= 60; id++) {
+        const task = farmTasks(f, now).main, { crop, goal, kind } = task;
+        assert.deepEqual([task.id, goal, task.count, task.level], [
+            id, Math.min(6, 3 + Math.floor((id - 1) / 12)), 0, CROPS[crop].level,
+        ]);
+        assert.ok(f.level >= task.level);
+        if (kind === 'plant') {
+            if (goal > f.seeds[crop]) act(f, buy(goal - f.seeds[crop], crop), now);
+            for (let slot = 0; slot < goal; slot++) act(f, seed(slot, crop), now);
+        } else {
+            assert.equal(kind, 'harvest');
+            now += CROPS[crop].time * 1000;
+            act(f, { type: 'reap' }, now);
+        }
+        assert.equal(farmTasks(f, now).main.count, goal);
+        const { level, xp, coins, bags } = f, up = Number(xp + task.xp >= level * 18);
+        act(f, growth(id, now), now);
+        assert.deepEqual([f.level, f.xp, f.coins, f.bags, diamonds(f)],
+            [level + up, xp + task.xp - up * level * 18, coins + task.coins + up * 10, bags + up, 0]);
+        assert.ok(validFarm(f));
+        denied(f, growth(id, now), /更新/, now);
+    }
+});
+
+test('the active helper gets credit for watering, an automatic visit or theft does not count', () => {
+    const p = fixture(f => { f.level = 2; f.seeds[2] = 1; });
+    const book = new FarmBook(p, T);
+    book.play(seed(0, 2), T);
+    book.refresh(T+120000);
+    assert.equal(book.data.self.plots[0].wet, true);
+    const counts = () => farmTasks(book.data.self, T+120000).daily.map(d => d.count);
+    assert.deepEqual(counts(), [1, 0, 0]);
+    book.play({ type: 'steal', slot: 0 }, T+120000, 1);
+    assert.equal(book.data.self.visits, 1);
+    assert.deepEqual(counts(), [1, 0, 0]);
+    book.play({ type: 'water', slot: 2 }, T+120000, 1);
+    assert.deepEqual(counts(), [1, 0, 1]);
+    assert.equal(teaOf(book.data).mask, 2);
+    book.play(claim(2), T+120000);
+    assert.equal(diamonds(new FarmBook(p, T+120000).data.self), 2);
+});
+
+test('midnight in Beijing expires unclaimed daily rewards but preserves growth, diamonds and receipts', () => {
+    const f = makeFarm(T);
+    act(f, { type: 'sow', crop: 0 }, T);
+    act(f, { type: 'water', slot: 0 }, T);
+    act(f, claim(0), midnight-1);
+    assert.equal(farmTasks(f, midnight-1).daily[2].count, 1);
+    assert.deepEqual(farmTasks(f, midnight).daily.map(d => [d.count, d.claimed]),
+        [[1, false], [0, false], [0, false]]);
+    denied(f, claim(0), /日期已更新/, midnight);
+    denied(f, growth(1), /日期已更新/, midnight);
+    denied(f, claim(2, midnight), /尚未完成/, midnight);
+    act(f, growth(1, midnight), midnight);
+    act(f, claim(0, midnight), midnight);
+    assert.equal(farmTasks(f, T).blocked, true);
+    for (const action of [claim(0), growth(2), { type: 'daily' }]) denied(f, action, /校准/, T);
+    act(f, { type: 'water', slot: 1 }, T);
+    denied(f, claim(2, midnight), /尚未完成/, midnight);
+    denied(f, claim(0, midnight), /已领取/, midnight);
+    act(f, { type: 'reap' }, midnight);
+    act(f, claim(1, midnight), midnight);
+    assert.deepEqual([diamonds(f), farmTasks(f, midnight).main.count], [4, 3]);
+    const p = fixture(x => Object.assign(x, f)), book = new FarmBook(p, midnight);
+    book.refresh(midnight+86400000);
+    assert.equal(farmTasks(book.data.self, midnight).blocked, true);
+    assert.match(book.play(growth(2, midnight), midnight), /校准/);
+    assert.equal(diamonds(new FarmBook(p, midnight).data.self), 4);
+});
+
+test('wrong task, forged terms, visitors and growth wallet overflow cannot issue rewards', () => {
+    const f = makeFarm(T), guest = makeFarm(T);
+    act(f, { type: 'sow', crop: 0 }, T);
+    for (const a of [claim(0), growth(1)]) {
+        for (const slot of [undefined, String(a.slot), 1.5, -1, 8]) denied(f, { ...a, slot }, /更新/);
+        for (const crop of [undefined, String(a.crop), a.crop+1]) denied(f, { ...a, crop }, /更新/);
+        denied(f, { ...a, gems: 100 }, /更新/);
+        denied(f, { ...a, qty: 2 }, /更新/);
+        denied(f, a, /只能帮忙/, T, guest);
+    }
+    f.xp = 12;
+    f.coins = Number.MAX_SAFE_INTEGER - 12;
+    denied(f, growth(1), /金币数量/);
+    f.coins = 40;
+    f.bags = Number.MAX_SAFE_INTEGER;
+    denied(f, growth(1), /肥料数量/);
+    f.bags = 0;
+    act(f, growth(1), T);
+    assert.deepEqual([f.level, f.xp, f.coins, f.bags], [2, 0, 62, 1]);
+});
+
+test('invalid progress, impossible claims and unknown task versions never replace player data', () => {
+    for (const update of [null, { version: 2 }, { id: 0 }, { id: 3 }, { count: 4 }, { count: 0.5 },
+        { gathered: -1 }, { gathered: 3 }, { day: -1 }, { day: dayOf(T)+1 }, { done: 0 }, { done: 3 }, { claimed: 2 }, { claimed: 8 },
+        { gems: -1 }, { gems: 0.5 }, { gems: Number.MAX_SAFE_INTEGER }]) {
+        const p = fixture(f => {
+            act(f, claim(0), T);
+            f.tasks = update && { ...f.tasks, ...update };
+            assert.equal(validFarm(f), false);
+        });
+        const raw = p.raw, book = new FarmBook(p, T);
+        assert.equal(book.issue, 'invalid-save');
+        assert.match(book.play(claim(0), T), /恢复存档/);
+        book.refresh(midnight);
+        book.retry();
+        assert.deepEqual([p.raw, p.writes], [raw, 0]);
+    }
+});
+
+for (const fault of ['reject', 'uncertain']) {
+    test('retry after ' + fault + ' preserves one growth reward, daily diamond and fertilizer transaction', () => {
+        const p = port(), book = new FarmBook(p, T);
+        book.play({ type: 'sow', crop: 0 }, T);
+        for (const a of [growth(1), claim(0), bag]) {
+            p.fault = fault;
+            book.play(a, T);
+            assert.equal(book.issue, 'save-failed');
+            assert.match(book.play(a, T), /恢复存档/);
+            p.fault = '';
+            book.retry();
+            assert.equal(book.issue, undefined);
+            assert.match(book.play(a, T), /更新|已领取|钻石不足/);
+        }
+        const f = new FarmBook(p, T).data.self;
+        assert.deepEqual([f.coins, f.xp, f.bags, diamonds(f), farmTasks(f, T).main.id], [52, 6, 3, 0, 2]);
+        assert.equal(JSON.parse(p.raw).revision, 4);
+        assert.equal(p.writes, fault === 'uncertain' ? 4 : 7);
+    });
+}
+
+test('a stale book cannot claim the same daily reward twice after reloading', () => {
+    const p = port(), first = new FarmBook(p, T), stale = new FarmBook(p, T);
+    first.play(claim(0), T);
+    stale.play(claim(0), T);
+    assert.equal(stale.issue, 'conflict');
+    stale.retry();
+    assert.match(stale.play(claim(0), T), /已领取/);
+    assert.deepEqual([p.writes, diamonds(stale.data.self)], [1, 1]);
+});
+
 test('fertilizer preview is pure and capped at remaining time, one bag per planting', () => {
     const f = makeFarm(T), feed = { type: 'feed', slot: 0 };
     act(f, seed(0), T);
@@ -592,8 +815,17 @@ test('fertilizer preview is pure and capped at remaining time, one bag per plant
     assert.deepEqual(f, before);
     f.bags = 0;
     denied(f, feed, /补充肥料/);
-    act(f, { type: 'bag', cost: BAG_COST }, T);
-    assert.deepEqual([f.coins, f.bags], [35, 1]);
+    assert.equal(BAG_COST, 1);
+    denied(f, bag, /钻石不足/);
+    act(f, claim(0), T);
+    for (const cost of [undefined, 0, 5, '1']) denied(f, { ...bag, cost }, /价格/);
+    denied(f, { ...bag, qty: 2 }, /价格/);
+    f.bags = Number.MAX_SAFE_INTEGER;
+    denied(f, bag, /肥料数量/);
+    f.bags = 0;
+    act(f, bag, T);
+    denied(f, bag, /钻石不足/);
+    assert.deepEqual([f.coins, f.bags, diamonds(f)], [40, 1, 0]);
     act(f, feed, T);
     assert.deepEqual([f.bags, p.end, p.fed, feedAdvance(p, T)], [0, T + 15000, true, 0]);
     f.bags = 1;

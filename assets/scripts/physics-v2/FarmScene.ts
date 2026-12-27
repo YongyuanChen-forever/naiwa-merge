@@ -1,7 +1,7 @@
 import {Graphics,Mask,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
-import {areaLevel,type Farm} from './FarmCore';
+import {areaLevel,areaCost,type Farm} from './FarmCore';
 import {FarmLens,PAINT_ORDER,PICNIC_SITE,signsVisible,hostVisible} from './FarmLens';
 import {dot,oval,plot,picnicGarden} from './FarmArt';
 import {hitsCrop} from './FarmCrops';
@@ -159,7 +159,7 @@ export class FarmScene {
             if(!node.active)continue;
             const pos=grid.cells[i];
             node.setPosition(pos.x,pos.y);
-            const available=next&&f.level>=areaLevel(i);
+            const available=next&&f.level>=areaLevel(i)&&f.coins>=areaCost(i);
             const key=[grid.side,next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
             if(this.keys[i]===key)continue;
             this.painted[i]={plant:p??null,at:now};

@@ -1,7 +1,7 @@
 import kit from '../../vendor/wechat-minigame-kit/src/store.js';
 import type {StoragePort,SaveStore} from '../../vendor/wechat-minigame-kit/src/store.js';
 import {act,type Action,makeFarm,cropAt,type Farm,CROPS,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
-    INITIAL_FIELDS,MAX_FIELDS,areaLevel,validRanch} from './FarmCore';
+    INITIAL_FIELDS,MAX_FIELDS,areaLevel,validRanch,validTasks} from './FarmCore';
 
 export const LOCALS=['奶兔','奶狗','奶蛙'];
 interface Visit {who:number;kind:'water'|'steal';crop:number;at:number}
@@ -56,7 +56,7 @@ function teaAction(v:Village,a:Action & {round?:number},now:number,target:number
 export function validFarm(x:unknown):x is Farm{
     const f=x as Farm;
     return !!f&&[f.level,f.xp,f.coins,f.dogUntil,f.bags,f.orders,f.picked,f.visits].every(natural)&&f.level>0&&
-        Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&
+        Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&validTasks(f)&&
         [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length===CROPS.length&&ar.every(natural))&&
         Array.isArray(f.plots)&&f.plots.length>=INITIAL_FIELDS&&f.plots.length<=MAX_FIELDS&&
         // Leave historical plot eligibility intact. Only the new ring requires level 12 to 20.

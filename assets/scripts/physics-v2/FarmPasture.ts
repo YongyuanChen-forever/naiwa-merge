@@ -5,17 +5,18 @@ import {productArt} from './FarmAnimalArt';
 import {penOf,type Farm} from './FarmCore';
 import {orchardTexture} from './FarmAssets';
 
-// Authored grass corridors in the two paintings, in local ground coordinates.
-// Keep feet out of the pond, fence and gates even when facing the other way.
+// Ground coordinates on the valley painting. Each route stays inside its own
+// fence. For the duck the anchor is the waterline, not the bottom of the feet.
 export const pens=[
-    {x:-83,y:105,w:90,left:-134,right:-57,low:99,high:126,speed:23},
-    {x:68,y:-122,w:123,left:39,right:123,low:-124,high:-77,speed:15},
-    {x:-93,y:99,w:87,left:-136,right:-58,low:72,high:114,speed:26},
-    {x:76,y:-85,w:111,left:38,right:125,low:-91,high:-44,speed:19}
+    {x:-101,y:125,w:68,left:-136,right:-66,low:117,high:140,speed:23},
+    {x:102,y:124,w:86,left:67,right:133,low:117,high:137,speed:15},
+    {x:-98,y:-40,w:72,left:-122,right:-77,low:-46,high:-36,speed:17},
+    {x:99,y:-59,w:85,left:69,right:132,low:-69,high:-48,speed:19}
 ];
+export const productSpot=(i:number)=>({x:(i-1.5)*87,y:-214});
 const poses=['idle','eat','happy'] as const;
-const paintings=[['back-meadow','barn-friends'],['duck-hollow','hill-friends']] as const;
-type Asset=typeof paintings[number][number];
+const paintings=['valley-ranch','barn-friends','hill-friends'] as const;
+type Asset=typeof paintings[number];
 
 // Use a separate, purely visual path for each actor. It never advances a
 // production timer, writes a save, or draws from the gameplay random stream.
@@ -83,26 +84,26 @@ export class Pasture {
     private readonly sprites:Sprite[]=[];
     private readonly frames:SpriteFrame[]=[];
     private readonly atlas:SpriteFrame[]=[];
+    private readonly swimming:SpriteFrame[]=[];
     private readonly textures=new Map<Asset,Texture2D>();
     private loading=false;
     private failed=false;
     private disposed=false;
     private warmup=0;
-    private readonly poses=[-1,-1];
+    private readonly poses=pens.map(()=>-1);
     private time=0;
-    private readonly ramblers:Ramble[];
-    private readonly states=[0,0];
-    private bounce=[0,0];
+    private readonly ramblers=pens.map((_,i)=>new Ramble(i));
+    private readonly states=pens.map(()=>0);
+    private readonly bounce=pens.map(()=>0);
     private readonly flights:Node[]=[];
-    private readonly age=[1,1];
+    private readonly age=pens.map(()=>1);
 
-    constructor(parent:Node,private readonly overlay:Node,private readonly redraw:()=>void,readonly first:number){
-        this.ramblers=[new Ramble(first),new Ramble(first+1)];
-        this.root=uiNode(parent,first?'DuckHollow':'BackMeadow');
+    constructor(parent:Node,private readonly overlay:Node,private readonly redraw:()=>void){
+        this.root=uiNode(parent,'ValleyRanch');
         this.root.setSiblingIndex(overlay.getSiblingIndex());
         this.root.active=false;
     }
-    get ready(){return this.textures.size===2;}
+    get ready(){return this.textures.size===paintings.length;}
     get error(){return this.failed;}
     clearBadges(){
         for(const sp of this.badges)sp.node.active=false;
@@ -121,54 +122,70 @@ export class Pasture {
         const index=this.used++;
         const sp=this.badges[index]??(this.badges[index]=picture(this.overlay,'FarmPortrait'));
         sp.color=paint('#FFFFFF');
-        place(sp,this.atlas[3*(i-this.first)],x,y,height*8/9,height);
+        place(sp,this.atlas[3*i],x,y,height*8/9,height);
     }
     load(){
         if(this.disposed||this.ready||this.loading)return;
         this.failed=false;this.loading=true;
-        const pair:readonly Asset[]=paintings[this.first/2];
-        const need=pair.filter(id=>!this.textures.has(id));
+        const need=paintings.filter(id=>!this.textures.has(id));
         let pending=need.length;
         for(const id of need)orchardTexture(id,tex=>{
             if(this.disposed||!isValid(this.root))return;
             if(tex){tex.addRef();this.textures.set(id,tex);}
             if(--pending)return;
             this.loading=false;this.failed=!this.ready;
-            if(this.ready)this.install(this.textures.get(pair[0])!,this.textures.get(pair[1])!);
+            if(this.ready)this.install(this.textures.get('valley-ranch')!);
             this.redraw();
         });
     }
-    private install(bg:Texture2D,sheet:Texture2D){
-        // Center the doorway and both lawns within the safe region, extending
-        // only the outer bands of sky + foreground beyond the controls.
-        const w=516,k=w/bg.width,top=368;
-        const layer=(name:string,y:number,height:number,row:number,rows:number)=>{
-            const frame=slice(bg,0,row,bg.width,rows);
+    private install(bg:Texture2D){
+        // Keep the buildings at their painted aspect ratio and fit all four
+        // inside a 390-unit view. Only extend the outer bits of foliage.
+        const k=460/bg.width,top=313;
+        const tile=(name:string,x:number,y:number,w:number,h:number,col:number,row:number,cols:number,rows:number)=>{
+            const frame=slice(bg,col,row,cols,rows);
             this.frames.push(frame);
-            place(picture(this.root,name),frame,0,y,w,height);
+            place(picture(this.root,name),frame,x,y,w,h);
         };
-        // Preserve native proportions between the mountains and both pens.
-        // Use the full foreground painting under the tabs, never a repeated scanline.
-        const edge=top-(bg.height-202)*k;
-        const sky=slice(bg,350,1,160,14);
-        this.frames.push(sky);
-        place(picture(this.root,'Sky'),sky,0,top+115,w,231);
-        layer('Meadow',(top+edge)/2,top-edge+1,1,bg.height-203);
-        layer('Path',edge-135,271,bg.height-202,201);
-        const sw=sheet.width/3,sh=sheet.height/2;
-        for(let i=0;i<this.ramblers.length;i++){
-            for(let j=0;j<poses.length;j++)this.atlas.push(slice(sheet,j*sw,i*sh,sw,sh));
-            const slot=this.first+i;
-            const actor=uiNode(this.root,['Hen','DairyCow','Duck','Sheep'][slot]);
+        const margin=Math.round(bg.width*.076),mid=230-margin*k,side=258-mid;
+        const layer=(name:string,upper:number,lower:number,row:number,rows:number)=>{
+            const y=(upper+lower)/2,h=upper-lower+1;
+            tile(name,0,y,mid*2+1,h,margin,row,bg.width-margin*2,rows);
+            tile(name+'Left',-mid-side/2,y,side+1,h,0,row,margin,rows);
+            tile(name+'Right',mid+side/2,y,side+1,h,bg.width-margin,row,margin,rows);
+        };
+        const sky=Math.round(bg.height*.048),path=Math.round(bg.height*.79);
+        const horizon=top-sky*k,edge=top-path*k;
+        // Sample the clear gradient to the left of the high cloud, so cloud
+        // silhouettes stay on the horizon instead of stretching up the screen.
+        const clear=Math.round(bg.width*.64);
+        tile('Sunlight',-97,472,323,258,0,0,clear,7);
+        tile('BlueSky',161,472,195,258,clear-144,0,144,7);
+        layer('Sky',344,horizon,0,sky);
+        layer('Meadow',horizon,edge,sky,path-sky);
+        layer('Path',edge,-600,path,bg.height-path);
+        for(let i=0;i<pens.length;i++){
+            const sheet=this.textures.get(i<2?'barn-friends':'hill-friends')!;
+            const sw=sheet.width/3,sh=sheet.height/2,row=i%2;
+            for(let j=0;j<poses.length;j++)this.atlas.push(slice(sheet,j*sw,row*sh,sw,sh));
+            const actor=uiNode(this.root,['Hen','DairyCow','Duck','Sheep'][i]);
             const shade=actor.addComponent(Graphics);
-            oval(shade,1,0,pens[slot].w*.42,i?8:5,'#395120',86);
-            oval(shade,0,1,pens[slot].w*.30,i?6:4,'#433214',65);
+            if(i===2){
+                // Leave the shop portrait intact. Only the swimming frames
+                // have their feet submerged, with a ripple at the crop edge.
+                for(let j=0;j<poses.length;j++)this.swimming.push(slice(sheet,j*sw,0,sw,Math.round(sh*(j===1 ? .68 : .77))));
+                oval(shade,0,0,31,6,'#F3FFF2',164);
+                oval(shade,0,0,28,5,'#237987',215);
+            }else{
+                oval(shade,1,0,pens[i].w*.42,row?7:5,'#395120',86);
+                oval(shade,0,1,pens[i].w*.30,row?5:4,'#433214',65);
+            }
             this.sprites.push(picture(actor,'Pose'));
         }
     }
     dispose(){
         this.disposed=true;
-        for(const f of [...this.frames,...this.atlas])f.destroy();
+        for(const f of [...this.frames,...this.atlas,...this.swimming])f.destroy();
         for(const tex of this.textures.values())tex.decRef();
         this.textures.clear();
     }
@@ -185,29 +202,27 @@ export class Pasture {
     show(f:Farm,now:number){
         this.root.active=true;
         this.sprites.forEach((sp,i)=>{
-            const p=penOf(f,this.first+i),v=p.readyAt;
+            const p=penOf(f,i),v=p.readyAt;
             sp.node.parent!.active=p.owned;
             this.states[i]=v>now?1:v?2:0;
         });
         this.tick(0);
     }
-    react(slot:number){this.bounce[slot-this.first]=.54;}
-    collect(slot:number){
-        const i=slot-this.first;
+    react(slot:number){this.bounce[slot]=.54;}
+    collect(i:number){
         if(!this.flights[i]){
             const n=this.flights[i]=uiNode(this.overlay,'ToBasket');
             const g=n.addComponent(Graphics);
-            dot(g,0,0,24,'#FFF1B9');dot(g,0,0,21,'#FFFDEA');productArt(g,0,0,slot,40);
+            dot(g,0,0,24,'#FFF1B9');dot(g,0,0,21,'#FFFDEA');productArt(g,0,0,i,40);
         }
-        this.react(slot);
+        this.react(i);
         this.age[i]=0;
         this.flights[i].active=true;
         this.tick(0);
     }
     // Keeps the hit box attached to the actual actor between UI redraws.
-    hitCenter(slot:number){
-        const i=slot-this.first;
-        return this.sprites[i]?.node.parent?.active?this.ramblers[i]:pens[slot];
+    hitCenter(i:number){
+        return this.sprites[i]?.node.parent?.active?this.ramblers[i]:pens[i];
     }
     tick(dt:number){
         if(!this.ready){
@@ -220,9 +235,9 @@ export class Pasture {
         this.flights.forEach((n,i)=>{
             if(!n.active)return;
             const t=this.age[i]=Math.min(1,this.age[i]+dt/.48);
-            const {x,y}=this.ramblers[i],start=y+64;
+            const {x,y}=this.ramblers[i],start=y+pens[i].w*.72,end=productSpot(i);
             const arc=Math.sin(t*Math.PI);
-            n.setPosition(x+((i?33:-139)-x)*t+(i?28:-26)*arc,start+(-239-start)*t+38*arc);
+            n.setPosition(x+(end.x-x)*t+(i%2?23:-23)*arc,start+(end.y-start)*t+38*arc);
             const scale=1+.17*arc-.32*t;
             n.setScale(scale,scale,1);
             if(t===1)n.active=false;
@@ -230,23 +245,25 @@ export class Pasture {
         this.sprites.forEach((sp,i)=>{
             const actor=sp.node.parent!;
             if(!actor.active)return;
-            const slot=i+this.first,p=pens[slot],walker=this.ramblers[i];
+            const p=pens[i],walker=this.ramblers[i],swim=i===2;
             const left=this.bounce[i]=Math.max(0,this.bounce[i]-dt);
             const walking=left<=0&&walker.tick(dt);
             const pose=left>0?2:walking?0:this.states[i];
             if(this.poses[i]!==pose){
-                place(sp,this.atlas[i*3+pose],0,0,p.w,p.w*9/8);
+                const frame=swim?this.swimming[pose]:this.atlas[i*3+pose];
+                place(sp,frame,0,0,p.w,p.w*frame.rect.height/frame.rect.width);
                 this.poses[i]=pose;
             }
-            const a=this.time*(i?1.6:2.6)+slot;
+            const a=this.time*(i%2?1.6:2.6)+i;
             const scale=1+(p.y-walker.y)*.00155;
-            const lift=walking?Math.abs(Math.sin(walker.stride))*(i?1.7:2.7):Math.abs(Math.sin(a));
+            const lift=walking?Math.abs(Math.sin(walker.stride))*(i%2?1.7:2.7):Math.abs(Math.sin(a));
             const jump=Math.abs(Math.sin(left*10.6))*left*25;
             actor.setPosition(walker.x,walker.y);
             actor.setScale(scale,scale,1);
             sp.node.setScale(walker.facing,1,1);
             sp.node.angle=walker.facing*(walking?2.3*Math.sin(walker.stride):pose===1?2.6*Math.sin(a*2):Math.sin(a));
-            sp.node.setPosition(0,p.w*(i ? .44 : .47)+jump+lift);
+            const height=swim?sp.node.getComponent(UITransform)!.height*.5-1:p.w*(i%2 ? .44 : .47);
+            sp.node.setPosition(0,height+(swim?Math.sin(a)*.9:jump+lift));
         });
     }
 }

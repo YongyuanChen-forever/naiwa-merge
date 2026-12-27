@@ -206,10 +206,10 @@ if ($Target -eq 'wechatgame') {
   $orchardFolder = Join-Path $out 'subpackages\naiwa-orchard'
   if (@($game.subPackages | Where-Object { $_.name -eq 'naiwa-orchard' -and $_.root.TrimEnd('/') -eq 'subpackages/naiwa-orchard' }).Count -ne 1) { throw 'Farm audio bundle missing.' }
   # The village, pasture, animal and picnic textures are loaded by the same farm-only bundle.
-  $farmImages = @(Get-ChildItem -LiteralPath $orchardFolder -Recurse -File | Where-Object { $_.Extension -in '.jpg','.png' })
-  foreach ($image in @('milk-valley.jpg', 'picnic-grove.jpg', 'back-meadow.jpg', 'barn-friends.png', 'duck-hollow.jpg', 'hill-friends.png')) {
+  $farmMedia = @(Get-ChildItem -LiteralPath $orchardFolder -Recurse -File | Where-Object { $_.Extension -in '.jpg','.png','.mp3' })
+  foreach ($image in @('milk-valley.jpg', 'picnic-grove.jpg', 'valley-ranch.jpg', 'barn-friends.png', 'hill-friends.png', 'yard-river.mp3', 'yard-evening.mp3')) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $root ('assets\naiwa-orchard\' + $image)) -Algorithm SHA256).Hash
-    if (@($farmImages | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ceq $hash }).Count -ne 1) {
+    if (@($farmMedia | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ceq $hash }).Count -ne 1) {
       throw "Missing or duplicate $image in farm subpackage."
     }
   }
