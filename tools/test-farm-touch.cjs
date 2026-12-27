@@ -751,6 +751,134 @@ async function riverFull({ page, hit, read, drag }) {
     assert.deepEqual(await read(), before);
 }
 
+async function ranchPriceHit({ page, hit, read, drag, go, button }) {
+    const before = await read();
+    await hit('tab1');
+    await hit('market-animals');
+    await drag([83, -122]); // actual cow price, not the centre of its entire card
+    await drag([111, -122]); // beyond the same-position guard
+    await button('ranch-confirm');
+    assert.deepEqual(await read(), before);
+    await hit('ranch-confirm');
+    const owned = await read();
+    assert.equal(owned.coins, before.coins - 65);
+    await hit('ranch-pen-1');
+    assert.deepEqual(await page.evaluate(() => [farm().page, farm().follow, farm().seed]), ['land', 'plant', 2]);
+    assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'batch-sow')));
+    await go(0);
+    await button('market-confirm-refill');
+    await hit('market-cancel');
+    assert.deepEqual(await read(), owned);
+}
+
+async function ranchLocked({ page, hit, read }) {
+    const before = await read();
+    await hit('tab1');
+    await hit('market-animals');
+    await hit('market-animal-1');
+    assert.equal(await page.evaluate(() => farm().blocking), false, 'locked cow is not purchasable even with enough coins');
+    await hit('market-seeds');
+    await hit('market-crop-0');
+    await hit('market-cancel');
+    assert.deepEqual(await read(), before, 'browsing must not write a ranch into an older save');
+}
+
+async function ranchReserved({ page, hit, go, read }) {
+    await hit('sign-ranch');
+    await hit('ranch-pen-0');
+    await page.evaluate(() => advance(400));
+    await hit('market-animal-0');
+    await hit('ranch-confirm');
+    const adopted = await read();
+    assert.equal(adopted.coins, 64);
+    await hit('ranch-pen-0');
+    assert.deepEqual(await page.evaluate(() => [farm().page, farm().slot, farm().follow]), ['land', 5, null]);
+    assert.deepEqual(await read(), adopted, 'all three carrots are reserved, only highlight the ripe crop');
+    await go(5);
+    await hit('sign-ranch');
+    await hit('ranch-pen-0');
+    const harvested = await read();
+    assert.equal(harvested.stock[0], 7);
+    await hit('ranch-cancel');
+    assert.deepEqual(await read(), harvested);
+    await hit('tab1');
+    await hit('market-animals');
+    await hit('market-animal-1');
+    assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'ranch-confirm')), 'one coin short');
+    await hit('ranch-cancel');
+    assert.deepEqual(await read(), harvested);
+}
+
+async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
+    const before = await read();
+    const next = () => page.evaluate(() => advance(400));
+    const twice = async id => {
+        const p = await button(id);
+        await drag(p);
+        await drag(p);
+    };
+    await hit('tab1');
+    await hit('market-animals');
+    await hit('market-animal-0');
+    await hold(await button('ranch-confirm'));
+    assert.equal(await page.evaluate(() => farm().pressed?.id), 'ranch-confirm');
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    await release();
+    assert.deepEqual(await read(), before);
+    await next();
+    await hit('market-animal-0');
+    await hit('ranch-cancel');
+    assert.deepEqual(await read(), before);
+    for (const i of [0, 1]) {
+        if (i) { await hit('tab1'); await hit('market-animals'); }
+        await hit('market-animal-' + i);
+        await twice('ranch-confirm');
+        assert.equal(await page.evaluate(() => farm().page), 'ranch');
+        assert.equal((await read()).ranch.pens[i].owned, true);
+        await next();
+        if (i === 1) {
+            const beforeFeed = await read();
+            await drag([48, -90]); // the cow
+            await drag([80, -90]);
+            await button('ranch-confirm');
+            assert.deepEqual(await read(), beforeFeed);
+        } else await hit('ranch-pen-0');
+        await twice('ranch-confirm');
+        await next();
+        await hit('ranch-pen-' + i);
+    }
+    const fed = await read();
+    assert.deepEqual(fed.stock, [3, 0, 0, 0, 0, 0]);
+    assert.equal(fed.coins, 112 - 18 - 65);
+    assert.ok(fed.ranch.pens.every(p => p.readyAt > epoch && !p.stock));
+    await page.evaluate(() => advance(61000));
+    await hit('tab0');
+    await hit('sign-ranch');
+    await twice('ranch-pen-0');
+    await hit('ranch-pen-1');
+    assert.deepEqual((await read()).ranch.pens.map(p => p.stock), [1, 0]);
+    await page.evaluate(() => advance(121000));
+    await hit('tab2');
+    await hit('stock-products');
+    await next();
+    await twice('ranch-pen-1');
+    const full = await read();
+    assert.deepEqual(full.ranch.pens.map(p => [p.readyAt, p.stock]), [[0, 1], [0, 1]]);
+    await hit('ranch-product-0');
+    await hit('ranch-cancel');
+    assert.deepEqual(await read(), full);
+    for (const i of [0, 1]) {
+        await next();
+        await hit('ranch-product-' + i);
+        await twice('ranch-confirm');
+    }
+    const sold = await read();
+    assert.deepEqual(sold.ranch.pens.map(p => p.stock), [0, 0]);
+    assert.equal(sold.coins, fed.coins + 7 + 18);
+    assert.equal(sold.ranch.revision, 8, 'each of the four actions per animal commits once');
+}
+
 async function main() {
     assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
         'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
@@ -764,6 +892,11 @@ async function main() {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
         const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
         const item = (crop, ms) => ({ ...sprout(), crop, start: epoch - 70000, end: epoch + ms });
+        await exercise(browser, origin, 320, 568, save(6, {}), ranchPriceHit);
+        await exercise(browser, origin, 320, 568, save(6, { level: 1 }), ranchLocked);
+        await exercise(browser, origin, 430, 932, save(6, { coins: 82, stock: [3, 0, 0, 0, 0, 0],
+            plots: [...Array(5).fill(null), item(0, -1000)] }), ranchReserved);
+        await exercise(browser, origin, 390, 844, save(9, { stock: [4, 0, 1, 0, 0, 0] }), ranchTrade);
         await exercise(browser, origin, 320, 568, save(9, { ...picnic,
             plots: [item(3, 60000), item(0, -1000), ...Array(7).fill(null)] }), riverChoice);
         await exercise(browser, origin, 390, 844, save(9, { ...picnic,

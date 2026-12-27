@@ -24,6 +24,7 @@ function current(name) {
     return loaded;
 }
 const { act, makeFarm, CROPS, MAX_FIELDS, INITIAL_FIELDS, MAX_SEED_BUY, DOG_COST, DOG_DURATION, BAG_COST,
+    LIVESTOCK, penOf, spareFeed, ranchQuote,
     areaLevel, areaCost, feedAdvance, order, reservedStock, extraValue, saleQuote, dailyMenu, dayOf, yieldOf } = current('FarmCore');
 const { FarmBook, validFarm, teaOf } = current('FarmBook');
 const { FARM_ORIGIN } = current('FarmOnline');
@@ -59,6 +60,194 @@ function fixture(edit) {
     edit(data.self);
     return port(JSON.stringify({ formatVersion: 1, namespace: 'naiwa.garden.local', schemaVersion: 1,
         revision: 7, appliedKeys: [], data }));
+}
+
+function ranch(f, type, slot = 0, now = T) {
+    const animal = LIVESTOCK[slot], qty = penOf(f, slot).stock;
+    const terms = type === 'adopt' ? { cost: animal.cost } : type === 'feedAnimal' ? { qty: 1 } :
+        type === 'sellProduct' ? { qty, cost: animal.sell * qty } : {};
+    return { type, slot, quote: ranchQuote(f, slot, now), ...terms };
+}
+
+test('a legacy visit and rejected purchases do not initialize the ranch or charge anything', () => {
+    const p = fixture(f => { delete f.ticket; delete f.picnic; });
+    const before = p.raw, book = new FarmBook(p, T), f = book.data.self, hen = ranch(f, 'adopt');
+    assert.deepEqual(penOf(f, 0), { owned: false, readyAt: 0, stock: 0 });
+    assert.equal(spareFeed(f, 0, T), 0);
+    assert.equal(f.ranch, undefined);
+    for (const slot of [-1, 0.5, 2, '0', undefined]) denied(f, { ...hen, slot }, /牧场动物/);
+    denied(f, { ...hen, quote: undefined }, /更新/);
+    denied(f, { ...hen, slot: 1 }, /更新/);
+    denied(f, ranch(f, 'adopt', 1), /解锁/);
+    denied(f, ranch(f, 'feedAnimal'), /购买/);
+    denied(f, { ...hen, qty: 2 }, /价格/);
+    assert.match(book.play({ ...hen, cost: 1 }, T), /价格/);
+    assert.deepEqual([p.raw, p.writes], [before, 0]);
+    book.play(hen, T);
+    assert.equal(book.issue, undefined);
+    assert.match(book.play(hen, T), /更新/);
+    assert.match(book.play(ranch(book.data.self, 'adopt'), T), /已有/);
+    const fresh = new FarmBook(p, T).data.self;
+    assert.deepEqual([p.writes, fresh.coins, fresh.stock, fresh.seeds, fresh.plots],
+        [1, 22, f.stock, f.seeds, f.plots]);
+    assert.equal(penOf(fresh, 0).owned, true);
+    assert.equal(penOf(fresh, 1).owned, false);
+    fresh.level = 2;
+    denied(fresh, ranch(fresh, 'adopt', 1), /金币不足/);
+});
+
+test('feed never takes reserved carrots or corn, even if the confirmation predates an order', () => {
+    const f = cornOrder();
+    f.picnic = 2;
+    f.coins = 83;
+    f.stock[0] = 4;
+    f.stock[2] = 12;
+    act(f, ranch(f, 'adopt', 0), T);
+    act(f, ranch(f, 'adopt', 1), T);
+    const early = ranch(f, 'feedAnimal', 1);
+    assert.equal(spareFeed(f, 1, T), 4);
+    act(f, { type: 'takeMeal', slot: dayOf(T), crop: 2 }, T);
+    denied(f, early, /更新/);
+    assert.deepEqual([spareFeed(f, 0, T), spareFeed(f, 1, T)], [1, 1]);
+    for (const i of [0, 1]) {
+        const intent = ranch(f, 'feedAnimal', i);
+        denied(f, { ...intent, qty: 2 }, /投喂/);
+        denied(f, intent, /更新/, midnight);
+        act(f, intent, T);
+        denied(f, intent, /更新/);
+        denied(f, ranch(f, 'feedAnimal', i), /吃饱/);
+    }
+    assert.deepEqual([f.coins, f.stock[0], f.stock[2]], [0, 3, 11]);
+    assert.deepEqual([penOf(f, 0).readyAt, penOf(f, 1).readyAt], [T+60000, T+180000]);
+    for (const i of [0, 1]) {
+        act(f, ranch(f, 'collectAnimal', i), T+180000);
+        assert.equal(spareFeed(f, i, T+180000), 0);
+        denied(f, ranch(f, 'feedAnimal', i), /没有多余/, T+180000);
+    }
+    assert.equal(spareFeed(f, 1, midnight), 3, 'only yesterday’s daily reservation expired');
+    assert.ok(validFarm(f));
+});
+
+test('one feeding survives reload, matures offline only once, and can be collected independently', () => {
+    const p = fixture(f => { f.level = 2; f.coins = 83; f.stock[0] = 5; f.stock[2] = 1; });
+    const book = new FarmBook(p, T);
+    for (const i of [0, 1]) {
+        book.play(ranch(book.data.self, 'adopt', i), T);
+        book.play(ranch(book.data.self, 'feedAnimal', i), T);
+    }
+    const first = new FarmBook(p, T+59999);
+    assert.equal(first.issue, undefined);
+    const egg = ranch(first.data.self, 'collectAnimal');
+    assert.match(first.play(egg, T+59999), /还没有/);
+    assert.match(first.play(egg, T+60000), /鸡蛋/);
+    assert.match(first.play(egg, T+60000), /更新/);
+    assert.match(first.play(ranch(first.data.self, 'feedAnimal'), T+1), /校准/);
+    assert.match(first.play(ranch(first.data.self, 'collectAnimal', 1), T+179999), /还没有/);
+    const away = T + 7*86400000;
+    const back = new FarmBook(p, away);
+    assert.equal(p.writes, 5);
+    assert.equal(penOf(back.data.self, 1).readyAt, T+180000);
+    assert.match(back.play(ranch(back.data.self, 'feedAnimal', 1, away), away), /先收取/);
+    const milk = ranch(back.data.self, 'collectAnimal', 1, away);
+    back.play(milk, away);
+    assert.match(back.play(ranch(back.data.self, 'collectAnimal', 1, away), away), /还没有/);
+    assert.equal(p.writes, 6);
+    const saved = new FarmBook(p, away).data.self;
+    assert.deepEqual(saved.ranch.pens, [0, 1].map(() => ({ owned: true, stock: 1, readyAt: 0 })));
+    assert.deepEqual([saved.stock[0], saved.stock[2], saved.coins], [4, 0, 0]);
+});
+
+test('product sales quote the entire batch, cannot replay, and never consume current production', () => {
+    const f = makeFarm(T);
+    f.level = 2; f.coins = 83;
+    f.stock[0] = 6; f.stock[2] = 3;
+    for (const i of [0, 1]) act(f, ranch(f, 'adopt', i), T);
+    const firstFeed = ranch(f, 'feedAnimal');
+    for (const now of [T, T+180000, T+360000]) {
+        for (const i of [0, 1]) {
+            if (now !== T) act(f, ranch(f, 'collectAnimal', i), now);
+            act(f, ranch(f, 'feedAnimal', i), now);
+        }
+    }
+    const at = T+360000;
+    for (const [i, expected] of [[0, 14], [1, 36]]) {
+        const sell = ranch(f, 'sellProduct', i);
+        assert.deepEqual([sell.qty, sell.cost], [2, expected]);
+        denied(f, { ...sell, qty: 1 }, /更新/, at);
+        denied(f, { ...sell, cost: 0 }, /更新/, at);
+        act(f, sell, at);
+        denied(f, sell, /更新/, at);
+        denied(f, ranch(f, 'sellProduct', i), /更新/, at);
+        assert.equal(penOf(f, i).readyAt, at + [60000, 180000][i]);
+    }
+    assert.equal(f.coins, 50);
+    for (const i of [0, 1]) {
+        act(f, ranch(f, 'collectAnimal', i), at+180000);
+        act(f, ranch(f, 'sellProduct', i), at+180000);
+    }
+    assert.equal(f.coins, 75);
+    f.stock[0] = 6; f.stock[2] = 3; f.coins = 0;
+    denied(f, firstFeed, /更新/, at+180000);
+    assert.ok(validFarm(f));
+});
+
+test('ranch actions reject visitors, changed inventory, rollback and unsafe totals without mutation', () => {
+    const f = makeFarm(T), other = makeFarm(T);
+    for (const type of ['adopt', 'feedAnimal', 'collectAnimal', 'sellProduct'])
+        denied(f, ranch(other, type), /只能帮忙/, T, other);
+    act(f, ranch(f, 'adopt'), T);
+    const stale = ranch(f, 'feedAnimal');
+    f.stock[0] = 4;
+    denied(f, stale, /更新/);
+    denied(f, ranch(f, 'feedAnimal'), /校准/, T-1);
+    const max = Number.MAX_SAFE_INTEGER;
+    denied(f, ranch(f, 'feedAnimal', 0, max), /校准/, max);
+    act(f, ranch(f, 'feedAnimal'), T);
+    act(f, ranch(f, 'collectAnimal'), T+60000);
+    f.coins = max;
+    denied(f, ranch(f, 'sellProduct'), /超出/, T+60000);
+});
+
+test('malformed and unknown ranch records cannot be cleared or overwritten', () => {
+    const p = fixture(f => { act(f, ranch(f, 'adopt'), T); });
+    const saved = p.raw;
+    for (const corrupt of [
+        f => f.ranch = null, f => f.ranch.version++, f => f.ranch.at = -1, f => f.ranch.revision = 0,
+        f => f.ranch.pens.pop(), f => f.ranch.pens[1].stock++, f => f.ranch.pens[0].owned = false,
+        f => f.ranch.pens[0].stock = 0.5, f => f.ranch.pens[0].readyAt = T+60001,
+        f => { f.ranch.revision = 2; f.ranch.pens[1].owned = true; },
+    ]) {
+        const payload = JSON.parse(saved);
+        corrupt(payload.data.self);
+        const raw = p.raw = JSON.stringify(payload);
+        const broken = new FarmBook(p, T);
+        assert.equal(broken.issue, 'invalid-save');
+        broken.retry();
+        broken.play({ type: 'daily' }, T);
+        broken.refresh(midnight);
+        assert.deepEqual([p.writes, p.raw], [0, raw]);
+    }
+});
+
+for (const fault of ['reject', 'uncertain']) {
+    test('ranch recovery after ' + fault + ' persists the original feeding and credits a sale once', () => {
+        const p = fixture(f => { f.stock[0] = 4; });
+        const book = new FarmBook(p, T);
+        for (const [type, now] of [['adopt', T], ['feedAnimal', T], ['collectAnimal', T+60000], ['sellProduct', T+60000]]) {
+            const intent = ranch(book.data.self, type);
+            p.fault = fault;
+            book.play(intent, now);
+            assert.equal(book.issue, 'save-failed');
+            assert.match(book.play(intent, now), /恢复存档/);
+            p.fault = '';
+            book.retry();
+            assert.equal(book.issue, undefined);
+            assert.match(book.play(intent, now), /更新/);
+        }
+        const f = new FarmBook(p, T+60000).data.self;
+        assert.deepEqual([f.coins, f.ranch.revision, f.stock[0], penOf(f, 0).stock], [29, 4, 3, 0]);
+        assert.equal(p.writes, fault === 'reject' ? 8 : 4);
+    });
 }
 
 test('stock-only planting cannot spend the wallet when two empty plots are tapped', () => {

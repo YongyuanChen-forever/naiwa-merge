@@ -2,6 +2,7 @@ import type {Graphics} from 'cc';
 import {paint} from '../render/UIPrimitives';
 import {dot,oval,produce} from './FarmArt';
 import {CROPS,type Meal,dailyMenu,dayOf,extraValue,order,PICNIC,reservedStock,saleQuote,sharedPicnic,yardOf} from './FarmCore';
+import {productArt} from './FarmAnimalArt';
 import {dish} from './FarmDishes';
 import {ingredientButton,kitchenPlan} from './FarmIngredients';
 import {toolArt} from './FarmTools';
@@ -130,9 +131,10 @@ export class FarmPanels {
         if(lack>0)ui.word('还缺 '+lack+' 个',107,245,101,16,brown);
         else ui.button('交付',107,245,98,()=>ui.play({type:'order',slot:o.id}),green,60,17,'order','stock-order');
 
+        const pens=f.ranch?.pens;
         let retained=0,total=0;
         for(let row=0;row<2;row++){
-            const y=123-166*row;
+            const y=pens?130-145*row:123-166*row;
             shelf(ui,y-35);
             for(let col=0;col<3;col++){
                 const i=3*row+col,x=(col-1)*116,n=f.stock[i],free=Math.max(0,n-keep[i]);
@@ -145,19 +147,32 @@ export class FarmPanels {
                 if(n)ui.area(id,x,y,111,140,()=>{this.sheet={kind:'crop',crop:i,quote};});
             }
         }
-        ui.box(0,-211,358,136,wood,22);ui.box(0,-207,354,134,'#E8A34F',21);
-        ui.box(0,-206,346,126,milk,18);
+        if(pens){
+            ui.box(0,-130,349,63,wood,16);
+            ui.box(0,-127,343,57,'#FFE5A2',14);
+            for(let i=0;i<pens.length;i++){
+                const x=-146+i*94;
+                productArt(g,x,-127,i,44);
+                ui.word('×'+pens[i].stock,x+41,-127,52,18,wood);
+            }
+            ui.word('牧场货架  ›',99,-127,125,17,green);
+            ui.area('stock-products',0,-128,348,61,()=>ui.change('ranch'));
+        }
+        const base=pens?-206:-174,cy=pens?-254:-226;
+        ui.box(0,pens?-232:-211,358,pens?124:136,wood,22);
+        ui.box(0,pens?-229:-207,354,pens?122:134,'#E8A34F',21);
+        ui.box(0,pens?-228:-206,346,pens?114:126,milk,18);
         if(!total){
-            ui.word('还没有收成',0,-174,320,19);
-            ui.button('回田地',0,-228,220,()=>ui.change('land'),green,54,18,'','stock-empty-go');
+            ui.word(pens?'还没有蔬果':'还没有收成',0,base,320,19);
+            ui.button('回田地',0,cy,220,()=>ui.change('land'),green,54,18,'','stock-empty-go');
             return;
         }
-        ui.word('全仓 '+total+' 个   ·   预留 '+retained+' 个   ·   可卖 '+(total-retained)+' 个',0,-174,319,16);
-        if(extra)ui.button('只卖多余  +'+extra+' 金币',-55,-226,208,
+        ui.word((pens?'蔬果 ':'全仓 ')+total+' 个   ·   预留 '+retained+' 个   ·   可卖 '+(total-retained)+' 个',0,base,319,16);
+        if(extra)ui.button('只卖多余  +'+extra+' 金币',-55,cy,208,
             ()=>ui.play({type:'sellExtra',slot:dayOf(now),quote}),green,61,17,'','stock-extra');
-        else ui.word('已为订单留好食材',-55,-226,204,16,brown);
-        ui.word('全部出售 ›',110,-226,104,16,brown);
-        ui.area('stock-all',110,-226,107,61,()=>{this.sheet={kind:'sale',quote};});
+        else ui.word('已为订单留好食材',-55,cy,204,16,brown);
+        ui.word(pens?'全卖蔬果 ›':'全部出售 ›',110,cy,104,16,brown);
+        ui.area('stock-all',110,cy,107,61,()=>{this.sheet={kind:'sale',quote};});
     }
 
     private paper(ui:FarmUI,y:number,h:number){
@@ -196,7 +211,7 @@ export class FarmPanels {
         const items=CROPS.map((_,i)=>i).filter(i=>f.stock[i]&&(crop===undefined||i===crop));
         const height=252+items.length*48,top=height-274;
         this.paper(ui,top-height/2,height);
-        ui.word(crop===undefined?'全部出售':'卖完'+CROPS[crop].name,0,top-40,260,23,brown);
+        ui.word(crop===undefined?(f.ranch?'卖完蔬果':'全部出售'):'卖完'+CROPS[crop].name,0,top-40,260,23,brown);
         let total=0,loss=0;
         items.forEach((i,k)=>{
             const y=top-89-k*48,n=f.stock[i],held=Math.min(n,keep[i]);

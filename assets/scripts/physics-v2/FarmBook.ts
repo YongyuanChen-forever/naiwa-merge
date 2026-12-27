@@ -1,7 +1,7 @@
 import kit from '../../vendor/wechat-minigame-kit/src/store.js';
 import type {StoragePort,SaveStore} from '../../vendor/wechat-minigame-kit/src/store.js';
 import {act,type Action,makeFarm,cropAt,type Farm,CROPS,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
-    INITIAL_FIELDS,MAX_FIELDS} from './FarmCore';
+    INITIAL_FIELDS,MAX_FIELDS,validRanch} from './FarmCore';
 
 export const LOCALS=['奶兔','奶狗','奶蛙'];
 interface Visit {who:number;kind:'water'|'steal';crop:number;at:number}
@@ -56,7 +56,7 @@ function teaAction(v:Village,a:Action & {round?:number},now:number,target:number
 export function validFarm(x:unknown):x is Farm{
     const f=x as Farm;
     return !!f&&[f.level,f.xp,f.coins,f.dogUntil,f.bags,f.orders,f.picked,f.visits].every(natural)&&f.level>0&&
-        Number.isSafeInteger(f.day)&&validOrders(f)&&validYard(f)&&
+        Number.isSafeInteger(f.day)&&validOrders(f)&&validYard(f)&&validRanch(f)&&
         [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length===CROPS.length&&ar.every(natural))&&
         Array.isArray(f.plots)&&f.plots.length>=INITIAL_FIELDS&&f.plots.length<=MAX_FIELDS&&f.plots.every(p=>p===null||(
             p&&natural(p.crop)&&p.crop<CROPS.length&&natural(p.start)&&natural(p.end)&&p.end>=p.start&&
@@ -103,8 +103,8 @@ export class FarmBook {
     data:Village;
     constructor(storage:StoragePort,now:number){
         const initial=()=>({self:makeFarm(now),homes:LOCALS.map((_,i)=>neighbor(i,now)),season:now,visit:now});
-        // No new fields or migration write. A 1.1.8 reader rejects >9 plots before any
-        // transaction. An already open reader is stopped by the store's raw revision check.
+        // Optional ranch data needs no migration write. A 1.1.8 reader rejects >9 plots
+        // before any transaction. Stale readers are blocked by the raw revision check.
         this.store=kit.createSaveStore<Village>({storage,namespace:'naiwa.garden.local',schemaVersion:1,initial,
             validate:raw=>{
                 const v=raw as Village;

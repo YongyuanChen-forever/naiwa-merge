@@ -212,11 +212,11 @@ export class V2Audio {
         switch (action) {
             case 'buyPlant': case 'plant': case 'sow': cue = 'farm_seed'; break;
             case 'water': case 'irrigate': cue = 'farm_water'; break;
-            case 'harvest': case 'steal': case 'reap': cue = 'farm_harvest'; break;
-            case 'feed':cue='farm_feed';break;
+            case 'collectAnimal': case 'harvest': case 'steal': case 'reap': cue = 'farm_harvest'; break;
+            case 'feedAnimal':case 'feed':cue='farm_feed';break;
             case 'weed':cue='farm_weed';break;
             case 'bug':cue='farm_bug';break;
-            case 'buy':case 'bag':case 'dog':case 'buyStyle':case 'sell':case 'sellAll':case 'sellExtra':cue='farm_trade';break;
+            case 'adopt':case 'sellProduct':case 'buy':case 'bag':case 'dog':case 'buyStyle':case 'sell':case 'sellAll':case 'sellExtra':cue='farm_trade';break;
             case 'tea':case 'gift':case 'picnic':case 'order':case 'daily':case 'serveMeal':case 'expand':cue='farm_stamp';break;
             default:cue='farm_nav';
         }

@@ -212,6 +212,7 @@ export class FarmScene {
         this.focus.setScale(grid.half/46,1,1);
         this.press(-1);
         this.visiting=!!visitor;
+        this.guide.active=!shop&&hostVisible(this.lens.y,this.lens.zoom);
         this.signs.forEach(n=>n.active=!visitor&&!shop&&signsVisible(this.lens.y,this.lens.zoom));
         this.people.forEach((n,i)=>n.active=i===who);
         if(!open){this.clearFeedback();return;}

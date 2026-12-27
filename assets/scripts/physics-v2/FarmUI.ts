@@ -3,7 +3,7 @@ import type {Action,Farm} from './FarmCore';
 
 export const SHOP_NAME='商店';
 
-export type Page='meals'|'yard'|'picnic'|'land'|'shop'|'stock'|'friends'|'diary'|'code'|'connect'|'visits'|'tea'|'celebrate';
+export type Page='meals'|'yard'|'picnic'|'land'|'ranch'|'animals'|'shop'|'stock'|'friends'|'diary'|'code'|'connect'|'visits'|'tea'|'celebrate';
 /** Shared Cocos drawing surface. The caller owns input dispatch, storage and label reuse. */
 export interface FarmUI {
     g:Graphics; me:Farm; now:number; seed:number; pressed:string; teaRounds:number; online:boolean;

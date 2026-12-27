@@ -17,6 +17,7 @@ import {FarmHarvest} from './FarmHarvest';
 import {toolArt} from './FarmTools';
 import {SHOP_NAME,type Page,type FarmUI} from './FarmUI';
 import {FarmMarket,seedPacket} from './FarmMarket';
+import {FarmRanch} from './FarmRanch';
 import {FarmPanels} from './FarmPanels';
 import {resourcesBar,gardenSigns} from './FarmTray';
 import type {Site} from './FarmLens';
@@ -37,6 +38,7 @@ export class FarmGame {
     private page:Page='land';
     private readonly market=new FarmMarket();
     private readonly panels=new FarmPanels();
+    private readonly ranch:FarmRanch;
     private dialog:'expand'|'settings'|'care'|'detail'|null=null;
     private intent='';
     private startPoint={x:0,y:0};
@@ -77,7 +79,7 @@ export class FarmGame {
     private offset=0;
     private last=0;
     private confirm='';
-    private fieldFrom:'meals'|'picnic'|null=null;
+    private fieldFrom:'meals'|'picnic'|'ranch'|null=null;
     private dining=false;
     private spot=0;
     private sample=0;
@@ -87,6 +89,7 @@ export class FarmGame {
         private readonly toggleSound:(key:'music'|'effects')=>string){
         this.scene=new FarmScene(parent,theme);
         this.g=uiNode(parent,'Garden').addComponent(Graphics);
+        this.ranch=new FarmRanch(parent,this.g.node);
         this.yard=new FarmYard(parent);
         for(const rank of [6,5,8] as const){
             const n=uiNode(parent,'Neighbor');n.active=false;
@@ -114,7 +117,7 @@ export class FarmGame {
     }
     dispose(){this.dead=true;this.clear();this.stopTransient();this.teaCard.dispose();this.scene.dispose();this.album.dispose();}
     private stopTransient(){
-        this.album.stopCheers();
+        this.album.stopCheers();this.ranch.hide();
         this.harvest.clear();this.lastCare=null;this.lastPicked=[];this.pickedUntil=0;
         if(this.talking){this.talking=false;this.notice='';}
     }
@@ -143,7 +146,7 @@ export class FarmGame {
         this.touring=false;this.page=this.returnTo;this.scene.position();
         this.draw();
     }
-    get blocking(){return !!this.dialog||this.market.open||this.panels.open||this.confirm.startsWith('gift-');}
+    get blocking(){return !!this.dialog||this.ranch.open||this.market.open||this.panels.open||this.confirm.startsWith('gift-');}
     private get screen(){return this.page+'|'+this.neighbor+'|'+this.confirm+'|'+(this.dialog||'')+'|'+this.blocking;}
     private hit(p:Point){return this.buttons.find(b=>Math.abs(b.x-p.x)<=b.w/2&&Math.abs(b.y-p.y)<=b.h/2);}
     private inVillage(p:Point){
@@ -258,7 +261,7 @@ export class FarmGame {
         this.draw();
     }
     tick(_dt:number){
-        this.scene.tick(_dt);
+        this.scene.tick(_dt);this.ranch.tick(_dt);
         this.harvest.tick(_dt);
         if(this.previewAt)this.previewSeedling();
         if(this.touring){
@@ -279,7 +282,9 @@ export class FarmGame {
             const ripe=list&&this.local.data.homes.some(f=>f.plots.some(p=>p&&p.end>this.last&&p.end<=t));
             const guardEnded=this.page==='shop'&&this.me.dogUntil>this.last&&this.me.dogUntil<=t;
             const kitchenClock=this.page==='meals'&&!this.dining&&this.me.plots.some(p=>p&&p.end>this.last);
-            if(this.notice||this.error||changed||ripe||guardEnded||this.page==='picnic'||kitchenClock||
+            const animalClock=(this.page==='ranch'||this.page==='land')&&
+                this.me.ranch?.pens.some(p=>p.readyAt>this.last&&(this.page==='ranch'||p.readyAt<=t));
+            if(this.notice||this.error||animalClock||changed||ripe||guardEnded||this.page==='picnic'||kitchenClock||
                 this.page==='land'&&(this.farm.plots.some(p=>p&&p.end>=this.last)||this.farm.dogUntil>=this.last||this.guest))this.draw();
             this.last=t;
         }
@@ -436,11 +441,12 @@ export class FarmGame {
         this.outside={y,h,close};
     }
     private dismiss(){
-        this.dialog=null;this.market.reset();this.panels.reset();this.confirm='';this.outside=null;
+        this.dialog=null;this.ranch.reset();this.market.reset();this.panels.reset();this.confirm='';this.outside=null;
     }
     private overlays(ui:FarmUI){
         this.outside=null;
-        if(this.market.open)this.market.drawer(ui);
+        if(this.ranch.open)this.ranch.drawer(ui);
+        else if(this.market.open)this.market.drawer(ui);
         else if(this.panels.open)this.panels.drawer(ui);
         else if(this.dialog)this.showDialog(ui);
         else if(this.confirm.startsWith('gift-')){
@@ -471,7 +477,7 @@ export class FarmGame {
             else {this.scene.lens.reset();this.album.stopCheers();}
             this.scene.position();
         }
-        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),this.page==='shop'&&!this.error,editing||atTable,this.touring);
+        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),['shop','animals','ranch'].includes(this.page)&&!this.error,editing||atTable,this.touring);
         const stage=f.picnic??0,task=PICNIC[stage],ready=!!task&&task.needs.every(c=>f.stock[c.i]>=c.qty);
         const look=this.yardState.styles.map((v,i)=>decorOpen(this.me,i)?v:-1);
         const local=!guest&&!this.online&&!this.error,tea=this.tea;
@@ -484,6 +490,7 @@ export class FarmGame {
             !guest&&daily.done?daily.choices[daily.pick].id:-1,lit);
         this.scene.lens.picnicStage=this.album.hasTable?stage:null;
         this.scene.life.tick(0,this.scene.lens);
+        if(this.page!=='ranch'||this.error)this.ranch.hide();
         if(this.dialog==='settings'){
             this.album.stopCheers();
             this.album.refresh(stage,ready,!!guest,'off',false,look,-1,lit);
@@ -494,7 +501,7 @@ export class FarmGame {
             return;
         }
         const ui=this.ui(now);
-        if(!guest)resourcesBar(ui,()=>{this.dialog='settings';});
+        if(!guest)resourcesBar(ui,()=>{this.ranch.stopFlights();this.dialog='settings';});
         else {
             this.box(0,351,178,44,milk);
             this.word((this.online?this.synced!.target:LOCALS[this.neighbor])+'的农场',0,351,167,21);
@@ -513,6 +520,8 @@ export class FarmGame {
             switch(this.page){
                 case 'land':this.land(ui);break;
                 case 'shop':this.market.shop(ui);break;
+                case 'animals':this.market.shop(ui,this.ranch);break;
+                case 'ranch':this.ranch.draw(ui);break;
                 case 'yard':
                     this.yard.draw(ui,{
                         spot:this.spot,sample:this.sample,confirm:this.confirm,
@@ -542,7 +551,7 @@ export class FarmGame {
                 this.box(0,-336,368,71,milk,22);
                 const o=order(f);
                 tabs.forEach((p,i)=>{
-                    const x=(i-2)*73,on=this.page===p||p==='friends'&&(card||this.page==='visits');
+                    const x=(i-2)*73,on=this.page===p||p==='shop'&&this.page==='animals'||p==='friends'&&(card||this.page==='visits');
                     if(on){this.box(x,-338,66,61,'#175032',17);this.box(x,-335,66,61,green,17);}
                     navArt(this.g,x,-324,i);
                     if(p==='stock'&&f.stock[o.i]>=o.qty||p==='diary'&&(dayOf(now)>f.day||ready)||
@@ -631,7 +640,7 @@ export class FarmGame {
         const now=this.now(),target=ingredient(this.me,{i,qty},now),crop=CROPS[i];
         if(target.step==='stored')return;
         this.change('land');
-        if(origin==='meals'||origin==='picnic')this.fieldFrom=origin;
+        if(origin==='meals'||origin==='picnic'||origin==='ranch')this.fieldFrom=origin;
         if(target.step==='locked'){
             this.tip('到 '+crop.level+' 级解锁'+crop.name);
         }else if(target.step==='sow'){
@@ -696,7 +705,7 @@ export class FarmGame {
         const ids=this.targets(now),p=this.me.plots[this.slot],k=this.slot;
         const packet=this.follow==='plant'&&ids.length>0;
         const growing=!!p&&p.end>now&&!packet;
-        // A recipe needs one planting first. Do not offer to restock
+        // A recipe or animal needs one planting first. Do not offer to restock
         // every empty field until the player actually starts planting.
         const batch=this.follow&&ids.length>1&&!(packet&&this.fieldFrom&&this.slot<0);
         const x=batch?-92:0,y=-252;

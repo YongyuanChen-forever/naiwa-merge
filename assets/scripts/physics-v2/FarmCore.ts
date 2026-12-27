@@ -9,6 +9,12 @@ export const CROPS=[
     {name:'南瓜',time:3600,cost:32,sell:20,xp:28,level:4,color:'#FA942A'},
     {name:'西瓜',time:14400,cost:48,sell:32,xp:48,level:5,color:'#86CB62'},
 ];
+export const LIVESTOCK=[
+    {name:'母鸡',product:'鸡蛋',level:1,cost:18,feed:0,time:60,sell:7},
+    {name:'奶牛',product:'牛奶',level:2,cost:65,feed:2,time:180,sell:18},
+] as const;
+interface Pen {owned:boolean;readyAt:number;stock:number}
+interface Ranch {version:1;revision:number;at:number;pens:Pen[]}
 export interface Plant {
     crop:number; start:number; end:number; wet:boolean; fed:boolean; trouble:'weed'|'bug'|'';
     cared:boolean; taken:string[];
@@ -34,12 +40,13 @@ export interface Farm {
     dogUntil:number; bags:number; day:number; orders:number; log:string[]; picked:number; visits:number;
     ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
     yard?:Yard; // Added on a successful write, never by reading an older save.
+    ranch?:Ranch; // The first adoption creates the ranch in the same transaction as payment.
 }
 export interface Action {
     type:string;slot?:number;crop?:number;
     qty?:number;cost?:number; // Confirmed quantity and total price, never a unit-price override.
     forSow?:boolean; // Restock exactly the shortfall without sowing.
-    quote?:string; // State at the time the sale was offered.
+    quote?:string; // State when the player was shown the transaction.
 }
 export function makeFarm(now:number):Farm {
     return {level:1,xp:0,coins:40,seeds:[6,3,0,0,0,0],stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
@@ -175,6 +182,82 @@ export function extraValue(f:Farm,now?:number){
     const keep=reservedStock(f,now);
     return f.stock.reduce((sum,n,i)=>sum+Math.max(0,n-keep[i])*CROPS[i].sell,0);
 }
+function emptyPen():Pen{return {owned:false,readyAt:0,stock:0};}
+export function penOf(f:Farm,i:number):Readonly<Pen>{
+    return f.ranch?.pens[i]??emptyPen();
+}
+export function validRanch(f:Farm){
+    const r=f.ranch;
+    if(r===undefined)return true;
+    if(!r||r.version!==1||!Number.isSafeInteger(r.revision)||r.revision<1||
+        !Number.isSafeInteger(r.at)||r.at<0||!Array.isArray(r.pens)||r.pens.length!==LIVESTOCK.length)return false;
+    let minActions=0;
+    for(const [i,spec] of LIVESTOCK.entries()){
+        const p=r.pens[i];
+        if(!p||typeof p.owned!=='boolean'||!Number.isSafeInteger(p.stock)||p.stock<0||
+            !Number.isSafeInteger(p.readyAt)||p.readyAt<0)return false;
+        if(!p.owned){
+            if(p.stock||p.readyAt)return false;
+            continue;
+        }
+        const duration=spec.time*1000;
+        if(f.level<spec.level||p.readyAt>0&&(p.readyAt<duration||p.readyAt-duration>r.at))return false;
+        minActions+=1+2*p.stock+Number(p.readyAt!==0);
+    }
+    return minActions>0&&minActions<=r.revision;
+}
+export function spareFeed(f:Farm,i:number,now:number){
+    const crop=LIVESTOCK[i].feed;
+    return Math.max(0,f.stock[crop]-reservedStock(f,now)[crop]);
+}
+// The sequence prevents an old tap from matching a later cycle with identical balances.
+export function ranchQuote(f:Farm,i:number,now:number){
+    const p=penOf(f,i);
+    return JSON.stringify([i,f.ranch?.revision??0,p.owned,p.readyAt,p.stock,f.coins,f.level,saleQuote(f,now)]);
+}
+function ranchAction(f:Farm,a:Action,i:number,now:number){
+    const spec=LIVESTOCK[i];
+    requireRule(Number.isInteger(i)&&spec,'请选择牧场动物');
+    requireRule(validRanch(f),'牧场存档异常');
+    requireRule(now>=(f.ranch?.at??0)&&dayOf(now)>=Math.max(f.day,f.yard?.day??-1),'请校准设备时间');
+    requireRule(a.quote===ranchQuote(f,i,now),'牧场或库存已更新，请重新确认');
+    requireRule(f.level>=spec.level,'农场 '+spec.level+' 级解锁');
+    const r:Ranch=f.ranch??{version:1,revision:0,at:now,pens:LIVESTOCK.map(emptyPen)};
+    requireRule(Number.isSafeInteger(r.revision+1),'牧场记录已满');
+    const p=r.pens[i];
+    let msg:string;
+    if(a.type==='adopt'){
+        requireRule(!p.owned,'已有'+spec.name);
+        requireRule(a.cost===spec.cost&&(a.qty===undefined||a.qty===1),'价格已更新，请重新确认');
+        requireRule(f.coins>=spec.cost,'金币不足，去仓库出售收成');
+        f.coins-=spec.cost;p.owned=true;
+        msg=spec.name+'到家了，金币 -'+spec.cost;
+    }else{
+        requireRule(p.owned,'先去商店购买'+spec.name);
+        if(a.type==='feedAnimal'){
+            requireRule(!p.readyAt,p.readyAt<=now?'请先收取'+spec.product:spec.name+'已经吃饱了');
+            requireRule(a.qty===1,'每次投喂 1 份');
+            requireRule(spareFeed(f,i,now)>0,'没有多余的'+CROPS[spec.feed].name);
+            const readyAt=now+spec.time*1000;
+            requireRule(Number.isSafeInteger(readyAt),'请校准设备时间');
+            f.stock[spec.feed]--;p.readyAt=readyAt;
+            msg='喂了'+spec.name+'，'+CROPS[spec.feed].name+' -1';
+        }else if(a.type==='collectAnimal'){
+            requireRule(p.readyAt>0&&now>=p.readyAt,'还没有可收取的'+spec.product);
+            // A single feeding produces exactly one item, however long the player was away.
+            p.readyAt=0;p.stock++;
+            msg=spec.product+' +1';
+        }else{
+            const amount=p.stock*spec.sell;
+            requireRule(p.stock>0&&a.qty===p.stock&&a.cost===amount,'库存或价格已更新，请重新确认');
+            requireRule(Number.isSafeInteger(f.coins+amount),'金币数量超出上限');
+            msg='售出'+spec.product+' ×'+p.stock+'，金币 +'+amount;
+            p.stock=0;f.coins+=amount;
+        }
+    }
+    r.revision++;r.at=now;f.ranch=r;
+    return note(f,msg);
+}
 // Equal totals can hide a different order, reservation or item mix.
 export function saleQuote(f:Farm,now:number):string{
     const o=order(f),y=f.yard;
@@ -239,6 +322,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     };
     if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
     switch(a.type){
+        case 'adopt':case 'feedAnimal':case 'collectAnimal':case 'sellProduct':return ranchAction(f,a,slot,now);
         case 'takeMeal':case 'serveMeal':return mealAction(f,a,now);
         case 'buyStyle':case 'wearStyle':return styleAction(f,slot,i,a.type==='buyStyle',now);
         case 'reap':case 'irrigate':case 'sow':{
