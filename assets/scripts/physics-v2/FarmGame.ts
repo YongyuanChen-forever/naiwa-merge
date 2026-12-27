@@ -7,8 +7,8 @@ import type {V2Audio} from './V2Audio';
 import {FarmBook,LOCALS,teaOf,giftOf} from './FarmBook';
 import {FarmTea} from './FarmTea';
 import {FARM_ORIGIN,FarmOnline,type Kind} from './FarmOnline';
-import {type Action,CROPS,areaCost,dayOf,nextXp,order,PICNIC,sharedPicnic,areaLevel,feedAdvance,type Farm,dailyMenu,decorOpen,yardOf,STYLE_COSTS} from './FarmCore';
-import {swatch} from './FarmDishes';
+import {type Action,CROPS,areaCost,dayOf,nextXp,order,PICNIC,sharedPicnic,areaLevel,feedAdvance,type Farm,dailyMenu,decorOpen,yardOf} from './FarmCore';
+import {FarmYard} from './FarmYard';
 import {dot,lensArt,navArt,produce} from './FarmArt';
 import {FarmPicnic} from './FarmPicnic';
 import {FarmScene} from './FarmScene';
@@ -21,8 +21,6 @@ import {resourcesBar,gardenSigns} from './FarmTray';
 import type {Site} from './FarmLens';
 
 const night='#253970',shine='#FFDA77';
-const spots=['桌布','花架','路灯'];
-const styles=[['红格','海浪','星夜'],['雏菊','蔷薇','向日葵'],['暖铜','萤火','星月']];
 interface Touch {id:string;x:number;y:number;w:number;h:number;run:()=>void}
 const ink='#254D39',milk='#FFFCED',brown='#784423',gold='#FFD46A',green='#287554';
 function duration(seconds:number){
@@ -52,6 +50,7 @@ export class FarmGame {
     private lastPicked:number[]=[];
     private pickedUntil=0;
     private readonly album:FarmPicnic;
+    private readonly yard:FarmYard;
     private readonly teaCard:FarmTea;
     private readonly faces:Node[]=[];
     private received=false;
@@ -85,6 +84,7 @@ export class FarmGame {
         private readonly toggleSound:(key:'music'|'effects')=>string){
         this.scene=new FarmScene(parent,theme);
         this.g=uiNode(parent,'Garden').addComponent(Graphics);
+        this.yard=new FarmYard(parent);
         for(const rank of [6,5,8] as const){
             const n=uiNode(parent,'Neighbor');n.active=false;
             theme.mountPortrait(n,rank,rank===5?35:31,false,false);
@@ -126,7 +126,9 @@ export class FarmGame {
     }
     suspend(){
         this.clear();this.scene.clearFeedback();this.stopTransient();
-        this.dismiss();this.follow=null;this.slot=-1;this.notice='';this.draw();
+        this.dismiss();this.follow=null;this.slot=-1;this.notice='';
+        if(this.page==='yard')this.chooseSpot(this.spot);
+        this.draw();
     }
     private showTable(replay=false){
         this.returnTo=replay?'picnic':this.page==='stock'?'stock':'land';
@@ -226,7 +228,12 @@ export class FarmGame {
             const prior=this.me;
             if(typeof site==='number')this.visitField(site);
             else if(site==='host')this.askHost();
-            else if(site&&!this.guest){
+            else if(site==='trellis'||site==='lantern'){
+                this.change('yard');this.chooseSpot(site==='trellis'?1:2);
+            }else if(site==='pup'||site==='frog'||site==='pot'){
+                this.follow=null;this.slot=-1;
+                this.scene.life.greet(site);
+            }else if(site&&!this.guest){
                 if(site==='picnic'&&p.y<l.y&&!this.online&&this.tea.rounds)this.change('celebrate');
                 else this.change(site);
             }else{this.follow=null;this.slot=-1;}
@@ -285,7 +292,10 @@ export class FarmGame {
         this.received=false;
         if(p==='tea'||p==='celebrate'||p==='friends'||p==='visits')this.neighbor=-1;
         this.follow=null;this.page=p;this.confirm='';this.slot=-1;this.offset=0;this.keypad='';
-        if(p==='yard')this.chooseSpot(latest?Math.min(2,Math.max(0,(this.me.picnic??0)+this.yardState.made-1)):0);
+        if(p==='yard'){
+            this.scene.lens.showYard(true);this.scene.position();
+            this.chooseSpot(latest?Math.min(2,Math.max(0,(this.me.picnic??0)+this.yardState.made-1)):0);
+        }
         if(p==='visits')this.local.readVisits();
     }
     private async send(kind:Kind,target?:string,action?:Action){
@@ -443,25 +453,27 @@ export class FarmGame {
         this.area('modal-out',0,0,1800,2200,b.close);
     }
     private draw(){
-        this.used=0;this.buttons=[];this.g.clear();
+        this.used=0;this.buttons=[];this.g.clear();this.yard.hide();
         const f=this.farm,now=this.now(),guest=this.guest;
         this.last=now;
         if(this.expires<Date.now()){this.notice='';this.talking=false;}
         if(this.page!=='land'||guest||this.error||this.touring)this.harvest.clear();
-        const who=f.dogUntil>now?1:!this.online&&guest?this.neighbor:0;
-        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),this.page==='shop'&&!this.error);
+        const who=guest?(f.dogUntil>now?1:!this.online?this.neighbor:0):0;
+        const editing=this.page==='yard'&&!this.error&&!guest;
+        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),this.page==='shop'&&!this.error,editing,this.touring);
         const stage=f.picnic??0,task=PICNIC[stage],ready=!!task&&task.needs.every(c=>f.stock[c.i]>=c.qty);
         const look=this.yardState.styles.map((v,i)=>decorOpen(this.me,i)?v:-1);
         const local=!guest&&!this.online&&!this.error,tea=this.tea;
         const lit=local&&tea.rounds>0,party=this.page==='celebrate',card=party||this.page==='tea';
         for(const n of this.faces)n.active=false;
         this.teaCard.refresh(local&&card,tea.mask,party,party?tea.rounds:tea.rounds+1);
-        const editing=this.page==='yard'&&!this.error&&!guest;
+        this.scene.lens.decorMask=guest?0:((look[1]>=0?2:0)|(look[2]>=0?4:0));
         if(editing)look[this.spot]=this.sample;
         const daily=dailyMenu(this.me,now);
         this.album.refresh(stage,ready,!!guest,this.touring?'tour':editing?'yard':this.page==='picnic'&&!this.error?'card':'off',this.replay,look,
             !guest&&daily.done?daily.choices[daily.pick].id:-1,lit);
         this.scene.lens.picnicStage=this.album.hasTable?stage:null;
+        this.scene.life.tick(0,this.scene.lens);
         if(this.dialog==='settings'){
             this.album.refresh(stage,ready,!!guest,'off',false,look,-1,lit);
             this.teaCard.refresh(false,tea.mask,false,0);
@@ -490,17 +502,21 @@ export class FarmGame {
             switch(this.page){
                 case 'land':this.land(ui);break;
                 case 'shop':this.market.shop(ui);break;
+                case 'yard':
+                    this.yard.draw(ui,{
+                        spot:this.spot,sample:this.sample,confirm:this.confirm,
+                        choose:(slot,style)=>this.chooseSpot(slot,style),
+                        ask:key=>{this.confirm=key;},
+                        visit:()=>{this.change('land');this.scene.lens.showYard(false);this.scene.position();},
+                    });
+                    if(this.dialog)this.yard.hide();
+                    break;
                 case 'stock':this.panels.stock(ui);break;
                 case 'meals':this.panels.meals(ui);break;
                 case 'diary':this.panels.diary(ui);break;
                 default:
                     this.box(0,-16,362,547,'#96B968',22);this.box(0,-12,362,547,milk,22);
                     if(this.page==='picnic')this.picnicPage(now);
-                    if(editing){
-                        this.control('yard-meals','今日餐单',-82,231,156,()=>this.change('meals'),green,40);
-                        this.word('布置小院',83,231,154,21);
-                        this.yardPage();
-                    }
                     if(this.page==='friends'||this.page==='visits')this.friends(now);
                     if(card)this.teaPage(now);
                     if(this.page==='code')this.code();
@@ -557,7 +573,8 @@ export class FarmGame {
     }
     private hostCard(now:number,who:number){
         const l=this.scene.lens,high=l.y+175*l.zoom>192;
-        const y=high?244:222;
+        // Keep the order bubble below the fixed signs, even when zoomed.
+        const y=216;
         this.box(0,y-3,340,63,'#9C6735',21);
         this.box(0,y,340,63,'#FFFBE5',21);
         if(!high){
@@ -676,9 +693,10 @@ export class FarmGame {
                 l.toggle();this.scene.position();this.slot=-1;
             },()=>{this.scene.reset();this.slot=-1;});
             this.fieldActions(now);
-            if(!p&&!this.follow&&this.local.unread&&!this.online&&l.y===0)
+            const status=!p&&!this.follow&&!this.talking;
+            if(status&&this.local.unread&&!this.online&&l.y===0)
                 this.control('notice-visit','伙伴来访  ›',0,211,140,()=>this.change('visits'),milk,40,16,'diary');
-            else if(!p&&!this.follow&&l.y<=80&&f.dogUntil>now){
+            else if(status&&l.y<=80&&f.dogUntil>now){
                 this.box(0,211,134,34,milk);this.word('守田 '+duration((f.dogUntil-now)/1000),0,211,127,14);
             }
         }else{
@@ -790,44 +808,8 @@ export class FarmGame {
             this.control('refill-bag','补肥料',75,-81,161,()=>{cancel();this.market.fertilizer();},gold,50,18,'feed');
         }else this.control('detail-close','返回田地',0,-81,210,cancel,green,49);
     }
-    private chooseSpot(i:number){
-        this.spot=i;this.sample=this.yardState.styles[i];this.confirm='';
-    }
-    private yardPage(){
-        const f=this.me,yard=this.yardState,k=this.spot,j=this.sample,open=decorOpen(f,k);
-        const cooked=(f.picnic??0)+yard.made;
-        const name=styles[k][j]+spots[k],cost=STYLE_COSTS[k][j];
-        const owned=!!(yard.owned[k]&(1<<j)),equipped=open&&yard.styles[k]===j;
-        spots.forEach((name,i)=>{
-            const x=(i-1)*109;
-            this.control('spot-'+i,name,x,-44,102,()=>this.chooseSpot(i),k===i?green:milk,39,16);
-        });
-        styles[k].forEach((title,i)=>{
-            const x=(i-1)*109,y=-117,active=j===i;
-            this.box(x,y-2,101,76,active?green:'#DFCCA0',13);
-            this.box(x,y,active?96:99,active?69:73,active?'#E3F4D1':'#FFF3D5',11);
-            swatch(this.g,x,y+20,k,i);
-            this.word(title,x,y,96,15);
-            this.word(!open?'可试摆':yard.styles[k]===i?'使用中':(yard.owned[k]&(1<<i))?'已拥有':STYLE_COSTS[k][i]+' 金币',x,y-21,94,13,brown,false);
-            this.area('sample'+k+i,x,y,101,76,()=>{this.sample=i;this.confirm='';});
-        });
-        const key='buy-'+k+'-'+j,confirm=this.confirm===key;
-        const caption=!open?'试摆中 · 再做 '+(k+1-cooked)+' 道菜解锁'+spots[k]:
-            equipped?'正在使用 · '+name:owned?'试摆中 · 已拥有，随时免费换回':
-            confirm?'换上'+name+'，将花费 '+cost+' 金币':'试摆中 · 购买后永久拥有';
-        this.word(caption,0,-181,330,15,brown);
-        if(!open)this.control('yard-today','查看每日订单',0,-231,247,()=>this.change('meals'),green,46);
-        else if(equipped)this.word('野餐和每日单都能解锁装饰',0,-231,320,16,green);
-        else if(owned)this.control('wear-'+k+'-'+j,'免费换上'+name,0,-231,252,()=>this.play('wearStyle',k,j),green,46);
-        else if(f.coins<cost)this.word('还差 '+(cost-f.coins)+' 金币，可交单或卖菜',0,-231,327,16);
-        else if(confirm){
-            this.control('cancel-style','取消',-116,-231,85,()=>{this.confirm='';},milk,46);
-            this.control('buy-style-'+k+'-'+j,'确认花 '+cost+' 金币换上',45,-231,218,()=>{
-                if(this.confirm!==key)return;
-                this.confirm='';this.play('buyStyle',k,j);
-            },green,46);
-        }else this.control('preview-style-'+k+'-'+j,cost+' 金币购买并换上',0,-231,252,()=>{this.confirm=key;},gold,46,17);
-        this.word('累计做菜 '+cooked+' 道   ·   解锁 '+Math.min(cooked,3)+'/3 处',0,-271,322,13,brown,false);
+    private chooseSpot(i:number,style=this.yardState.styles[i]){
+        this.spot=i;this.sample=style;this.confirm='';
     }
     private picnicPage(now:number){
         const f=this.me,stage=f.picnic??0,task=PICNIC[stage];
@@ -918,7 +900,7 @@ export class FarmGame {
             this.word('第 '+t.rounds+' 场  ·  星灯茶会',0,-19,315,24,night);
             this.word(this.received?'获得 1 袋肥料，去田里施肥吧':'茶会留影  ·  奶家伙伴都到齐啦',0,-65,320,17,brown);
             this.word('河畔小院的星灯已经点亮',0,-105,310,17);
-            this.word('回到田地，向上拖动就能看见',0,-145,315,15,brown,false);
+            this.word('去小院看看伙伴们吧',0,-145,315,15,brown,false);
             this.control('tea-yard','看看小院',-82,-226,151,()=>this.change('yard'),gold,47,17);
             this.control('tea-friends','回到邻居',82,-226,151,()=>this.change('friends'),green,47,17);
             return;

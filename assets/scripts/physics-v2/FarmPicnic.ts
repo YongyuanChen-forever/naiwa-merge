@@ -100,6 +100,7 @@ class Group {
 export class FarmPicnic {
     readonly bank:Node;
     private readonly worldDecor:FarmDecor;
+    private readonly garden:Node;
     private readonly cardDecor:FarmDecor;
     private readonly small:Group;
     private readonly basketNode:Node;
@@ -122,7 +123,8 @@ export class FarmPicnic {
     get hasTable(){return this.bank.active&&this.tableAvailable;}
     constructor(world:Node,parent:Node,theme:NaiwaTheme){
         this.bank=uiNode(world,'RiverPicnic');
-        this.worldDecor=new FarmDecor(this.bank,false);
+        this.garden=uiNode(this.bank,'Riverside');
+        this.worldDecor=new FarmDecor(this.garden,false);
         this.small=new Group(this.bank,theme);
         this.small.root.setScale(PICNIC_SITE.scale,PICNIC_SITE.scale,1);
         this.small.root.setPosition(PICNIC_SITE.x,PICNIC_SITE.y);
@@ -161,8 +163,8 @@ export class FarmPicnic {
     dispose(){this.disposed=true;if(this.frame&&isValid(this.frame))this.frame.destroy();}
     refresh(stage:number,ready:boolean,guest:boolean,mode:'off'|'card'|'tour'|'yard',replay:boolean,styles:readonly number[],served=-1,lit=false){
         this.bank.active=!guest;
-        this.tableAvailable=stage>0||styles[0]>=0||lit;
-        if(!guest&&mode!=='yard'){
+        this.tableAvailable=stage>0||styles[0]>=0||lit||mode==='yard';
+        if(!guest){
             this.worldDecor.set(styles);
             this.small.refresh(stage,styles[0],false,served,lit);
             this.placeOnBank();
@@ -176,7 +178,7 @@ export class FarmPicnic {
             if(ready){dot(b,14,16,6,cream);dot(b,14,16,4.7,red);}
         }
         const tour=mode==='tour';
-        this.overlay.active=mode!=='off';if(!this.overlay.active)return;
+        this.overlay.active=tour||mode==='card';if(!this.overlay.active)return;
         this.load();this.curtain.active=this.message.node.active=this.subtitle.node.active=this.stamp.node.active=tour;
         for(const n of this.dust)n.active=tour;
         const g=this.matte;g.clear();
@@ -185,7 +187,7 @@ export class FarmPicnic {
         fillBox(g,0,0,312,208,2,'#BEEBE8');fillBox(g,0,-51,312,106,1,'#BEDF6B');
         this.photo.setPosition(0,tour?22:96);this.photo.setScale(1,1,1);this.photo.angle=0;
         this.cardDecor.set(styles);
-        this.portrait.refresh(stage,styles[0],styles[1]>=0||styles[2]>=0,mode==='yard'?served:-1,lit&&mode==='yard');
+        this.portrait.refresh(stage,styles[0],styles[1]>=0||styles[2]>=0);
         if(tour){
             this.message.string=['','奶兔铺好了桌布','奶狗带来了番茄','奶家伙伴，到齐啦！'][stage];
             this.stamp.string=['','第一篮萝卜  ·  1 / 3','河边的午餐  ·  2 / 3','我们的第一场野餐'][stage];
@@ -196,13 +198,17 @@ export class FarmPicnic {
     private placeOnBank(){
         const w=this.bank.parent!;
         this.basketNode.active=signsVisible(w.position.y,w.scale.y);
-        this.small.root.active=this.hasTable&&picnicVisible(w.position.y,w.scale.y);
+        this.garden.active=picnicVisible(w.position.y,w.scale.y);
+        this.small.root.active=this.hasTable&&this.garden.active;
     }
     tick(dt:number,tourTime:number|null){
-        const t=this.time+=dt;
+        const t=this.time+=Math.min(.06,dt);
         this.basketNode.setPosition(-45,120+Math.sin(t*3)*1.6);
         this.placeOnBank();
-        if(this.bank.active&&this.small.root.active)this.small.animate(t,tourTime??-1);
+        if(this.bank.active&&this.small.root.active){
+            this.worldDecor.tick(t);
+            this.small.animate(t,tourTime??-1);
+        }
         if(tourTime!==null){
             const a=tourTime-.53;
             this.overlay.active=a>=0&&tourTime<=2.32;

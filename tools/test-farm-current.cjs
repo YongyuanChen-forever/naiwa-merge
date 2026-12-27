@@ -553,3 +553,27 @@ test('buildings and picnic table follow the world camera independently of plot c
         checkBeds(lens);
     }
 });
+
+test('river furniture follows each lens and never covers the blanket or fields', () => {
+    const l = new FarmLens();
+    l.setCount(16);
+    l.picnicStage = 3;
+    l.showYard(false);
+    const at = (x, y) => l.at({ x: l.x + x * l.zoom, y: l.y + y * l.zoom });
+    assert.equal(at(-116, -378), null);
+    assert.equal(at(104, -378), null);
+    l.decorMask = 6;
+    for (const zoom of [1, 1.2, 1.3]) {
+        if (zoom === 1.2) l.toggle();
+        if (zoom === 1.3) l.showYard(true);
+        assert.equal(l.zoom, zoom);
+        assert.equal(at(-116, -378), 'trellis');
+        assert.equal(at(104, -378), 'lantern');
+        assert.equal(at(-75, -426), 'picnic');
+        assert.equal(at(130, -321), null);
+        for (let i = 0; i < 16; i++) assert.equal(l.at(l.center(i)), i);
+    }
+    l.reset();
+    assert.equal(at(-116, -378), null, 'hidden under navigation');
+    assert.equal(at(104, -378), null);
+});

@@ -206,7 +206,7 @@ export function lensArt(g:Graphics,x:number,y:number,reset:boolean,zoomed:boolea
 
 // Small stones lead away from the bridge. Keep the border out of the blanket's tap area.
 export function picnicGarden(g:Graphics){
-    for(const [x,y,r] of [[130,-328,10],[138,-341,12],[136,-356,9],[124,-367,12],[109,-376,9],[95,-385,7]]){
+    for(const [x,y,r] of [[130,-328,10],[138,-341,12],[139,-357,9],[137,-373,10],[132,-390,9],[122,-406,7]]){
         oval(g,x,y-1,r+2,r*.55,'#7E9627',146);
         fillBox(g,x,y,r*2,r,4,'#988255');
         fillBox(g,x-.5,y+1.7,r*2,r,4,'#FFF2CD');

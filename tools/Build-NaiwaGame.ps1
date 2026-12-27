@@ -173,7 +173,9 @@ if ($Target -eq 'wechatgame') {
   }
   # The simulator can validate these inactive Cocos defaults as a Mini Program page.
   $emptyConditionRemoved = Remove-EmptyGeneratedCondition $project
-  $project.projectname = 'naiwa-ocean-1.1.8'
+  $releaseVersion = [regex]::Match($releaseConfig, "(?m)^\s*version:\s*'(\d+\.\d+\.\d+)'")
+  if (!$releaseVersion.Success) { throw 'Missing client version.' }
+  $project.projectname = 'naiwa-ocean-' + $releaseVersion.Groups[1].Value
   [IO.File]::WriteAllText($projectPath, ($project | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
   $rolePackage = @($game.subPackages | Where-Object { $_.name -eq 'naiwa-characters' })
   if ($rolePackage.Count -ne 1 -or $rolePackage[0].root.TrimEnd('/') -ne 'subpackages/naiwa-characters') {

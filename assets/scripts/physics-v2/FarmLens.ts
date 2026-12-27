@@ -4,14 +4,18 @@ const slots=[[0,2,5,9],[1,4,7,10],[3,6,8,11],[15,14,13,12]];
 // MilkValley coordinates (Y up). The near edge of the river is at about -310.
 // The whole group, from the star lights to the fringe, fits on the lower lawn.
 export const PICNIC_SITE={x:-6,y:-382,scale:.60} as const;
+// Both the editor and the village use the same physical objects and ground anchors.
+export const YARD_X=[0,-110,110] as const;
+export const yardBase=PICNIC_SITE.y-24;
+export const yardView={zoom:1.30,y:111} as const;
 const seats=[[0],[-52,43],[-86,83,0]] as const;
 export const picnicSeats=(stage:number)=>seats[stage<=1?0:stage===2?1:2];
 export const picnicVisible=(panY:number,zoom:number)=>panY+(PICNIC_SITE.y+PICNIC_SITE.scale*85)*zoom> -300;
 // The bottom edge of the fixed village controls is at y=251.
 export const signsVisible=(y:number,zoom:number)=>y+143*zoom<250;
-export const hostVisible=(y:number,zoom:number)=>y+169*zoom<250;
+export const hostVisible=(y:number,zoom:number)=>y+169*zoom<250&&!picnicVisible(y,zoom);
 interface XY {x:number;y:number}
-export type Site=number|'shop'|'stock'|'host'|'picnic'|null;
+export type Site=number|'shop'|'stock'|'host'|'picnic'|'trellis'|'lantern'|'pup'|'frog'|'pot'|null;
 function project(stepX:number,stepY:number,top:number,large:boolean){
     const cells:XY[]=[];
     slots.forEach((ids,row)=>ids.forEach((id,col)=>{
@@ -34,6 +38,14 @@ export class FarmLens {
     zoom=1;
     count=0;
     picnicStage:number|null=null;
+    decorMask=0;
+    get held(){return this.grab!==null;}
+    showYard(edit:boolean){
+        this.clear();
+        this.zoom=edit?yardView.zoom:1;
+        this.x=-PICNIC_SITE.x*this.zoom;
+        this.y=edit?yardView.y-PICNIC_SITE.y*this.zoom:275;
+    }
     private grab:XY|null=null;
     private anchor={x:0,y:0};
     moved=false;
@@ -95,6 +107,10 @@ export class FarmLens {
             // The blanket stays full width. Above it only occupied seats respond.
             if(v>=-90&&v<=-24&&Math.abs(u)<=132)return 'picnic';
             if(v> -32&&v<=80&&picnicSeats(this.picnicStage).some(cx=>Math.abs(u-cx)<=47))return 'picnic';
+        }
+        if(p.y> -298&&picnicVisible(this.y,this.zoom)&&Math.abs(y-yardBase-28)<=35){
+            if((this.decorMask&2)&&Math.abs(x-PICNIC_SITE.x-YARD_X[1])<=26)return 'trellis';
+            if((this.decorMask&4)&&Math.abs(x-PICNIC_SITE.x-YARD_X[2])<=26)return 'lantern';
         }
         if(signsVisible(this.y,this.zoom)&&Math.abs(x+45)<=21&&Math.abs(y-120)<22)return 'picnic';
         if(hostVisible(this.y,this.zoom)&&Math.abs(x)<=26&&y>=103&&y<=163)return 'host';

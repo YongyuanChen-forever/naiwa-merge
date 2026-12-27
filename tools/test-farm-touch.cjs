@@ -491,6 +491,131 @@ async function firstGuest({ page, drag, hit, read }) {
     assert.deepEqual(await read(), before);
 }
 
+async function livingYard({ page, drag, hold, release, hit, button, camera, read }) {
+    const before = await read();
+    const pos = name => page.evaluate(name => {
+        const f = farm(), l = f.scene.lens, n = f.scene.life[name].root;
+        if (!n.activeInHierarchy) throw Error('Missing ' + name);
+        return [l.x + n.position.x * l.zoom, l.y + (n.position.y + 19) * l.zoom];
+    }, name);
+    const waitRepeat = () => page.evaluate(() => advance(500));
+    const active = () => page.evaluate(() => {
+        const f = farm();
+        return [f.page, f.spot, f.sample, f.album.overlay.active, f.album.garden.activeInHierarchy];
+    });
+    const view = () => page.evaluate(() => {
+        const f = farm(), a = f.album;
+        return [a.small.cloth, ...a.worldDecor.last];
+    });
+    const dog = await pos('dog');
+    await page.waitForFunction(x => Math.abs(farm().scene.life.dog.root.position.x - x) > 3, dog[0]);
+    await drag(await pos('dog'));
+    assert.ok(await page.evaluate(() => farm().scene.life.dog.reaction > 0));
+    await drag(await pos('frog'));
+    assert.ok(await page.evaluate(() => farm().scene.life.frog.reaction > 0));
+    await drag([37, 115]);
+    await page.waitForFunction(() => farm().scene.life.flowers.drops.some(n => n.activeInHierarchy));
+    assert.deepEqual(await read(), before, 'watching or greeting must not actually water or charge');
+    await hit('sign-yard');
+    assert.deepEqual(await active(), ['yard', 0, 0, false, true]);
+    await hit('yard-object-1');
+    await hit('sample11');
+    assert.deepEqual(await view(), [0, 1, 0]);
+    const buy = await button('preview-style-1-1');
+    await drag(buy); await drag(buy);
+    assert.deepEqual(await read(), before, 'double preview cannot confirm');
+    await hit('cancel-style');
+    await waitRepeat();
+    await drag(buy);
+    const pay = await button('buy-style-1-1');
+    await drag(pay, [pay[0] + 25, pay[1]]);
+    assert.deepEqual(await read(), before, 'dragged off the confirm');
+    await hold(pay);
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await release();
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    assert.deepEqual(await read(), before);
+    assert.deepEqual(await view(), [0, 0, 0], 'interrupted preview must not stay equipped');
+    await hit('sample11');
+    await hit('preview-style-1-1');
+    await hit('buy-style-1-1');
+    await drag(pay);
+    const bought = await read();
+    assert.equal(bought.coins, before.coins - 38);
+    assert.deepEqual(bought.yard.styles, [0, 1, 0]);
+    await hit('yard-view');
+    assert.equal((await active())[0], 'land');
+    assert.deepEqual(await view(), [0, 1, 0]);
+    assert.equal(await page.evaluate(() => farm().scene.life.dog.root.activeInHierarchy), false);
+    await hit('lens-zoom');
+    const [x, y, z] = await camera();
+    await drag([x - 116 * z, y - 378 * z]);
+    assert.deepEqual(await active(), ['yard', 1, 1, false, true]);
+    await hit('sample10');
+    await hit('wear-1-0');
+    assert.equal((await read()).coins, bought.coins);
+    assert.deepEqual(await view(), [0, 0, 0]);
+    await hit('yard-object-2');
+    await hit('sample22');
+    assert.deepEqual(await view(), [0, 0, 2]);
+    await hit('yard-back');
+    assert.deepEqual(await view(), [0, 0, 0], 'unpaid lamp preview was discarded');
+    assert.deepEqual(await camera(), [0, 0, 1]);
+    await hit('sign-yard'); await hit('spot-1'); await hit('sample11');
+    await waitRepeat(); await hit('wear-1-1');
+    assert.deepEqual((await read()).yard.styles, bought.yard.styles);
+    assert.equal((await read()).coins, bought.coins);
+}
+
+async function cottageLife({ page, read, drag, hit, camera }) {
+    const before = await read();
+    const badge = () => page.evaluate(() => farm().scene.life.dog.guard.activeInHierarchy);
+    const can = async () => {
+        const [x, y, zoom] = await camera();
+        const [u, v] = await page.evaluate(() => {
+            const p = farm().scene.life.flowers.can.position;
+            return [p.x, p.y];
+        });
+        await drag([x + u * zoom, y + v * zoom]);
+        assert.equal(await page.evaluate(() => farm().talking), false, 'watering can must not open the order card');
+        await page.waitForFunction(() => farm().scene.life.flowers.drops.some(n => n.activeInHierarchy));
+    };
+    assert.equal(await badge(), true);
+    const order = async y => {
+        await drag([0, y]);
+        assert.equal(await page.evaluate(() => farm().talking), true, 'rabbit still shows the order');
+        assert.ok(await page.evaluate(() => {
+            const f = farm(), card = f.buttons.find(b => b.id === 'host-card');
+            return card && card.y + card.h / 2 < 251 &&
+                !f.buttons.some(b => b.id === 'notice-visit') &&
+                !f.labels.some(l => l.node.activeInHierarchy && l.string.startsWith('守田 '));
+        }), 'order, guard time and navigation should not overlap');
+    };
+    await order(137);
+    await can();
+    await hit('lens-zoom');
+    await order(164);
+    await drag([0, 0], [-44, -18]);
+    assert.ok(Math.abs((await camera())[0] + 44) < 1);
+    await can();
+    await drag([0, 0], [0, 170]);
+    assert.equal(await page.evaluate(() => farm().scene.life.flowers.root.activeInHierarchy), false);
+    await page.evaluate(() => advance(65000));
+    await page.waitForFunction(() => !farm().scene.life.dog.guard.activeInHierarchy);
+    assert.deepEqual(await read(), before, 'guard expiry and watering flowers do not change the save');
+}
+
+async function trialOnly({ page, hit, read }) {
+    const before = await read();
+    await hit('sign-yard'); await hit('spot-2'); await hit('sample22');
+    assert.equal(await page.evaluate(() => farm().album.worldDecor.last[1]), 2);
+    const ids = await page.evaluate(() => farm().buttons.map(b => b.id));
+    assert.equal(ids.some(id => /^(preview-style|buy-style|wear-)/.test(id)), false);
+    assert.equal(ids.includes('yard-today'), before.picnic < 3);
+    await hit('yard-back');
+    assert.deepEqual(await read(), before);
+}
+
 async function main() {
     assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
         'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
@@ -502,6 +627,11 @@ async function main() {
     let browser;
     try {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
+        const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
+        await exercise(browser, origin, 390, 844, save(9, { ...picnic, dogUntil: epoch + 60000 }), cottageLife);
+        await exercise(browser, origin, 390, 844, save(9, picnic), livingYard);
+        await exercise(browser, origin, 320, 568, save(16, { ...picnic, level: 11, coins: 1 }), trialOnly);
+        await exercise(browser, origin, 430, 932, save(6, {}), trialOnly);
         await exercise(browser, origin, 430, 932, save(6, { level: 7, picnic: 1, orders: 2,
             ticket: { id: 2, i: 2, qty: 5, price: 75 } }), firstGuest);
         await exercise(browser, origin, 390, 844, save(9, { level: 7, picnic: 3, orders: 2,

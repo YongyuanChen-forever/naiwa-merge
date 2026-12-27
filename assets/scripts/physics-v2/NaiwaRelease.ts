@@ -1,7 +1,7 @@
 import type { RoundPropLimits } from './model/RoundProps';
 
 export const NAIWA_RELEASE = Object.freeze({
-    version: '1.1.8',
+    version: '1.1.11',
     adsEnabled: false,
     friendsRankEnabled: false,
     developmentTools: false,

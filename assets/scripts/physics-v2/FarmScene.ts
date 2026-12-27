@@ -10,6 +10,7 @@ import {orchardTexture} from './FarmAssets';
 import {FarmBreeze} from './FarmBreeze';
 import {SHOP_NAME} from './FarmUI';
 import {FarmCompanion} from './FarmCompanion';
+import {FarmLife} from './FarmLife';
 
 export class FarmScene {
     readonly lens=new FarmLens();
@@ -22,7 +23,9 @@ export class FarmScene {
     };
     at(p:{x:number;y:number}){
         const hit=this.lens.at(p,this.foreground);
-        return this.visiting&&hit===this.lens.count?null:hit;
+        if(hit!==null&&hit!=='host')return this.visiting&&hit===this.lens.count?null:hit;
+        const l=this.lens;
+        return this.life.at((p.x-l.x)/l.zoom,(p.y-l.y)/l.zoom)??hit;
     }
     private readonly people:Node[]=[];
     private readonly plots:Graphics[]=[];
@@ -38,6 +41,7 @@ export class FarmScene {
     private readonly effects:FarmCareFx;
     private readonly breeze:FarmBreeze;
     readonly companion:FarmCompanion;
+    readonly life:FarmLife;
     private readonly focus:Node;
     private stopped=false;
     private loading=false;
@@ -76,6 +80,7 @@ export class FarmScene {
             }
             oval(g,0,0,1.2,5,'#4B3732');this.butterflies.push(n);
         }
+        this.life=new FarmLife(world,guide,theme);
         // One reusable selection frame sits above the last plotted tile, including at 1.2×.
         const focus=this.focus=uiNode(this.fieldLayer,'SelectedPlot');
         const line=focus.addComponent(Graphics);
@@ -189,13 +194,15 @@ export class FarmScene {
     private selection=-1;
     animateFields(ids:number[],type:string,previous:Farm['plots']){
         this.effects.play(ids,type,previous,this.lens.grid);
+        this.life.fieldAction(type);
     }
-    clearFeedback(){this.effects.clear();this.companion.clear();}
+    clearFeedback(){this.effects.clear();this.companion.clear();this.life.clear();}
     reset(){
         this.lens.reset();this.position();this.clearFeedback();
     }
-    refresh(f:Farm,now:number,selected:number,who:number,visitor:string,open:boolean,targets:readonly number[]=[],shop=false){
-        this.shade.active=!open&&!shop;
+    refresh(f:Farm,now:number,selected:number,who:number,visitor:string,open:boolean,targets:readonly number[]=[],shop=false,editing=false,touring=false){
+        this.shade.active=!open&&!shop&&!editing;
+        this.life.set(open&&!visitor&&!touring,f.dogUntil>now);
         this.fieldLayer.active=!shop;
         const old=this.lens.grid;
         this.lens.setCount(f.plots.length);
@@ -231,6 +238,7 @@ export class FarmScene {
         const t=this.elapsed+=Math.min(dt,.06);
         if(this.ready)this.breeze.tick(dt);
         this.companion.tick(dt);
+        this.life.tick(dt,this.lens);
         for(let i=0;i<this.shimmer.length;i++){
             const k=Math.max(.01,Math.sin(t*2.7+i*7.6));this.shimmer[i].setScale(k,k,1);
         }

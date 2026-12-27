@@ -1,7 +1,8 @@
-// Original yard furniture. Coordinates in this file are in the postcard's local frame.
+// Draw the same furniture in the river garden and the photo album.
 import {Graphics,Node} from 'cc';
 import {fillBox,paint,uiNode} from '../render/UIPrimitives';
 import {dot,oval} from './FarmArt';
+import {PICNIC_SITE,YARD_X,yardBase} from './FarmLens';
 
 const milk='#FFFBE4',wood='#79432A',sun='#FFE26A';
 function poly(g:Graphics,c:string,...p:number[]){
@@ -90,17 +91,33 @@ export class FarmDecor {
     constructor(parent:Node,album:boolean){
         for(let j=0;j<2;j++){
             const n=uiNode(parent,j?'Lantern':'Trellis');
-            const x=album?(j?130:-127):(j?172:-164),s=album?1.09:.84;
-            n.setPosition(x,album?-29:92);n.setScale(s,s,1);
+            const x=album?(j?130:-127):PICNIC_SITE.x+YARD_X[j+1],s=album?1.09:1;
+            n.setPosition(x,album?-29:yardBase);n.setScale(s,s,1);
             this.pieces.push(n.addComponent(Graphics));
         }
     }
+    tick(t:number){
+        const flowers=this.pieces[0].node;
+        if(flowers.active)flowers.angle=1.8*Math.sin(t*1.9)+.7*Math.sin(t*3.2);
+        if(this.halo?.active){
+            const k=1+.09*Math.sin(t*2.4);
+            this.halo.setScale(k,k,1);
+        }
+    }
+    private halo?:Node;
     set(styles:readonly number[]){
         for(let j=0;j<2;j++){
             const i=styles[j+1];
             if(this.last[j]===i)continue;
             const g=this.pieces[j];this.last[j]=i;g.node.active=i>=0;
             g.clear();if(i>=0)(j?lantern:trellis)(g,i);
+            if(j&&i>=0){
+                const n=this.halo??=uiNode(g.node,'LampGlow');
+                const rays=n.getComponent(Graphics)??n.addComponent(Graphics);
+                rays.clear();n.setPosition(0,43);
+                const color=['#FFDF73','#91FFBD','#FFE8A1'][i];
+                oval(rays,0,0,30,30,color,28);oval(rays,0,0,21,21,color,35);
+            }
         }
     }
 }
@@ -136,4 +153,10 @@ export function tablecloth(g:Graphics,i:number){
     for(let k=-6;k<=6;k++){
         g.strokeColor=paint(k%2?milk:trim);g.lineWidth=3.8;g.moveTo(k*20,-83);g.lineTo(k*20.4,-86);g.stroke();
     }
+}
+
+export function paintSample(g:Graphics,spot:number,style:number){
+    if(spot===0)tablecloth(g,style);
+    else if(spot===1)trellis(g,style);
+    else lantern(g,style);
 }

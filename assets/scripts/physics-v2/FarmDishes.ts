@@ -44,25 +44,3 @@ export function dish(g:Graphics,x:number,y:number,id:number,s=1){
         box(-12,1,3,12,1.5,white);
     }
 }
-
-const palettes=[
-    [['#DA4A39','#FFAEA0'],['#2F85CD','#87DEF5'],['#54318E','#FFC645']],
-    [['#5E9A43','#FFFFFF'],['#408459','#FF6996'],['#518535','#FFE15C']],
-    [['#A76127','#FFDA68'],['#166C62','#BAF3A3'],['#503479','#FFD871']]
-];
-export function swatch(g:Graphics,x:number,y:number,slot:number,i:number){
-    const [base,accent]=palettes[slot][i];
-    fillBox(g,x,y,50,17,7,base);
-    for(const dx of [-14,0,14]){
-        if(slot===0&&i===0)fillBox(g,x+dx,y,7,16,1,accent);
-        else if(slot===1){
-            for(let j=0;j<5;j++)oval(g,x+dx+3*Math.cos(j*1.257),y+3*Math.sin(j*1.257),2.7,2.7,accent);
-            oval(g,x+dx,y,2.7,2.7,i===0?'#FAA929':'#A44228');
-        }else if(slot===0&&i===1){
-            oval(g,x+dx,y-1,7,4,accent);oval(g,x+dx+1,y+1,6,3,base);
-        }else{
-            g.fillColor=paint(accent);g.moveTo(x+dx-4,y);g.lineTo(x+dx,y+6);
-            g.lineTo(x+dx+4,y);g.lineTo(x+dx,y-6);g.close();g.fill();
-        }
-    }
-}
