@@ -74,6 +74,34 @@ function fixture(edit) {
         revision: 7, appliedKeys: [], data }));
 }
 
+test('previews, retries and a new day cannot overwrite an unreadable, malformed or future save', () => {
+    const healthy = fixture(f => { f.coins = 217; }).raw;
+    const envelope = JSON.parse(healthy);
+    for (const [raw, issue] of [
+        [healthy, 'read-failed'],
+        ['{"formatVersion":', 'invalid-save'],
+        [JSON.stringify({ ...envelope, namespace: 'other.game' }), 'namespace-mismatch'],
+        [JSON.stringify({ ...envelope, schemaVersion: 2 }), 'future-schema'],
+    ]) {
+        const p = port(raw), read = p.read;
+        if (issue === 'read-failed') p.read = () => { throw Error('storage unavailable'); };
+        const b = new FarmBook(p, T);
+        assert.equal(b.issue, issue);
+        b.refresh(midnight);
+        assert.match(b.play({ type: 'daily' }, midnight), /恢复存档/);
+        b.retry();
+        assert.equal(b.issue, issue);
+        assert.deepEqual([p.raw, p.writes], [raw, 0]);
+        // An external recovery restores a known valid copy. Retry itself only re-reads it.
+        p.read = read;
+        p.raw = healthy;
+        b.retry();
+        assert.equal(b.issue, undefined);
+        assert.equal(b.data.self.coins, 217);
+        assert.deepEqual([p.raw, p.writes], [healthy, 0]);
+    }
+});
+
 function ranch(f, type, slot = 0, now = T) {
     const animal = LIVESTOCK[slot], qty = sellableProduct(f, slot, now);
     const terms = type === 'adopt' ? { cost: animal.cost } : type === 'feedAnimal' ? { qty: 1 } :
@@ -87,7 +115,8 @@ test('a legacy visit and rejected purchases do not initialize the ranch or charg
     assert.deepEqual(penOf(f, 0), { owned: false, readyAt: 0, stock: 0 });
     assert.equal(spareFeed(f, 0, T), 0);
     assert.equal(f.ranch, undefined);
-    for (const slot of [-1, 0.5, 4, '0', undefined]) denied(f, { ...hen, slot }, /牧场动物/);
+    for (const slot of [-1, 0.5, LIVESTOCK.length, '0', undefined]) denied(f, { ...hen, slot }, /牧场动物/);
+    for (const slot of [4,5]) denied(f, ranch(f, 'adopt', slot), /种植/);
     denied(f, { ...hen, quote: undefined }, /更新/);
     denied(f, { ...hen, slot: 1 }, /更新/);
     denied(f, ranch(f, 'adopt', 1), /金币不足/);
@@ -538,7 +567,8 @@ test('stale, locked, malformed or unaffordable purchase-and-plant intents never 
     denied(f, buyPlant, /已有种子/);
     f.seeds[0] = 0;
     for (const slot of [-1, 0.5, 6, '0', undefined]) denied(f, { ...buyPlant, slot }, /空地/);
-    for (const crop of [-1, 1.5, 6, '0', null]) denied(f, { ...buyPlant, crop }, /种子/);
+    for (const crop of [-1, 1.5, CROPS.length, '0', null]) denied(f, { ...buyPlant, crop }, /种子/);
+    for (const crop of [6,7]) denied(f, { ...buyPlant, crop }, /解锁/);
     for (const cost of [-1, 2, 4, '3', undefined]) denied(f, { ...buyPlant, cost }, /价格/);
     denied(f, { ...buyPlant, qty: 2 }, /一颗/);
     denied(f, { ...buyPlant, crop: 2, cost: 11 }, /解锁/);
@@ -678,10 +708,14 @@ test('early harvests carry to the paired task after reload and midnight, once on
 test('five tours of growth goals unlock from a fresh farm with six beds and no gifted coins', () => {
     const f = makeFarm(T);
     let now = T;
-    for (let id = 1; id <= 60; id++) {
+    // Round one stays at six species. It earns enough XP for both crops in round two.
+    for (let id = 1; id <= 12 + 4 * 16; id++) {
         const task = farmTasks(f, now).main, { crop, goal, kind } = task;
+        const round = id <= 12 ? 0 : 1 + Math.floor((id - 13) / 16);
+        const first = round === 0 ? 1 : 13 + (round - 1) * 16;
+        assert.equal(crop, Math.floor((id - first) / 2));
         assert.deepEqual([task.id, goal, task.count, task.level], [
-            id, Math.min(6, 3 + Math.floor((id - 1) / 12)), 0, CROPS[crop].level,
+            id, Math.min(6, 3 + round), 0, CROPS[crop].level,
         ]);
         assert.ok(f.level >= task.level);
         if (kind === 'plant') {
@@ -694,11 +728,13 @@ test('five tours of growth goals unlock from a fresh farm with six beds and no g
         }
         assert.equal(farmTasks(f, now).main.count, goal);
         const { level, xp, coins, bags } = f, up = Number(xp + task.xp >= level * 18);
-        act(f, growth(id, now), now);
+        const action = {type:'claimGrowth',slot:id,crop:dayOf(now),
+            quote:'grow:'+round+':'+(id%2?'plant':'harvest')+':'+CROPS[crop].id};
+        act(f, action, now);
         assert.deepEqual([f.level, f.xp, f.coins, f.bags, diamonds(f)],
             [level + up, xp + task.xp - up * level * 18, coins + task.coins + up * 10, bags + up, 0]);
         assert.ok(validFarm(f));
-        denied(f, growth(id, now), /更新/, now);
+        denied(f, action, /更新/, now);
     }
 });
 
@@ -881,7 +917,7 @@ function cornOrder() {
 }
 test('29 corn with 5 reserved sell 24 at 7 coins, preserving the order and other crop groups', () => {
     const f = cornOrder();
-    assert.deepEqual(reservedStock(f, T), [0, 0, 5, 0, 0, 0]);
+    assert.deepEqual(reservedStock(f, T), [0, 0, 5, 0, 0, 0, 0, 0]);
     assert.equal(extraValue(f, T), 168);
     f.stock[1] = 4;
     const corn = sale(f, 'sellExtra', 2);
@@ -921,13 +957,13 @@ test('different confirmed sales respect the scope shown, even with reserved picn
     f.picnic = 2;
     f.stock.fill(10);
     act(f, { type: 'takeMeal', slot: dayOf(T), crop: dailyMenu(f, T).choices[1].id }, T);
-    assert.deepEqual(reservedStock(f, T), [3, 2, 11, 0, 0, 0]);
+    assert.deepEqual(reservedStock(f, T), [3, 2, 11, 0, 0, 0, 0, 0]);
     const before = f.coins, value = extraValue(f, T);
     act(f, sale(f, 'sellExtra'), T);
-    assert.deepEqual(f.stock, [3, 2, 10, 0, 0, 0]);
+    assert.deepEqual(f.stock, [3, 2, 10, 0, 0, 0, 0, 0]);
     assert.equal(f.coins, before + value);
     act(f, sale(f, 'sell', 2), T);
-    assert.deepEqual(f.stock, [3, 2, 0, 0, 0, 0]);
+    assert.deepEqual(f.stock, [3, 2, 0, 0, 0, 0, 0, 0]);
     assert.equal(f.coins, before + value + 70);
     act(f, sale(f, 'sellAll'), T);
     assert.equal(f.coins, before + value + 84);
@@ -973,8 +1009,12 @@ test('six starter plots expand to twenty-five along the original level and cost 
 
 function previousSave(n) {
     const { FarmBook: Previous } = require(legacy);
-    const p = fixture(f => { f.level = 20; f.coins = 11000; });
+    const data = new Previous(port(), T).data;
+    data.self.level = 20; data.self.coins = 11000;
+    const p = port(JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:1,
+        revision:7,appliedKeys:[],data}));
     const b = new Previous(p, T);
+    assert.equal(b.issue, undefined);
     while (b.data.self.plots.length < n) {
         const before = b.data.self.plots.length;
         b.play({ type: 'expand' }, T);
@@ -994,7 +1034,12 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
         const { p, old, Previous } = previousSave(initial), raw = p.raw;
         const b = new FarmBook(p, T);
         assert.equal(b.issue, undefined);
-        assert.deepEqual(b.data, old.data);
+        const padded = structuredClone(old.data);
+        for (const farm of [padded.self,...padded.homes]) {
+            assert.equal(farm.stock.length,6);
+            farm.stock.push(0,0); farm.seeds.push(0,0);
+        }
+        assert.deepEqual(b.data, padded);
         assert.equal(p.raw, raw);
         for (let i = initial; i < limit; i++) {
             b.play(expand(i), T + 20);

@@ -7,19 +7,26 @@ import {orchardTexture} from './FarmAssets';
 
 // Ground coordinates on the valley painting. Each route stays inside its own
 // fence. For the duck the anchor is the waterline, not the bottom of the feet.
-const enclosures=[
-    {x:-101,y:125,w:68,left:-136,right:-66,low:117,high:140,speed:23},
-    {x:102,y:124,w:86,left:67,right:133,low:117,high:137,speed:15},
-    {x:-98,y:-40,w:72,left:-122,right:-77,low:-46,high:-36,speed:17},
-    {x:99,y:-59,w:85,left:69,right:132,low:-69,high:-48,speed:19}
+const valley=[
+    {x:-101,y:125,w:68,left:-136,right:-66,low:117,high:140,speed:23,signX:-105,signY:76},
+    {x:102,y:124,w:86,left:67,right:133,low:117,high:137,speed:15,signX:105,signY:76},
+    {x:-98,y:-40,w:72,left:-122,right:-77,low:-46,high:-36,speed:17,signX:-105,signY:-119},
+    {x:99,y:-59,w:85,left:69,right:132,low:-69,high:-48,speed:19,signX:105,signY:-119}
 ];
+// The grass nest is downhill. The bell barn is on the higher terrace.
+const hillside=[
+    {x:-85,y:-24,w:91,left:-121,right:-45,low:-36,high:-13,speed:24,signX:-82,signY:-93},
+    {x:91,y:145,w:96,left:58,right:126,low:134,high:148,speed:18,signX:95,signY:86}
+];
+const hillZone=LIVESTOCK.find(a=>a.id==='angora-rabbit')?.zone;
+const layout=(zone:number)=>zone===hillZone?hillside:valley;
 // Catalog slots identify permanent animals and products. Only local enclosure
 // indices determine geometry. A new zone reuses the valley until its own art
 // is registered, and a full area never squeezes a fifth pen into four fences.
 function partition(){
     const result:{zone:number;slots:number[]}[]=[];
     for(const {zone,slot} of LIVESTOCK){
-        let group=result.find(g=>g.zone===zone&&g.slots.length<enclosures.length);
+        let group=result.find(g=>g.zone===zone&&g.slots.length<layout(zone).length);
         if(!group){group={zone,slots:[]};result.push(group);}
         group.slots.push(slot);
     }
@@ -27,20 +34,27 @@ function partition(){
 }
 export const pastures=partition();
 export const regionOf=(i:number)=>pastures.findIndex(p=>p.slots.includes(i));
+export const pastureName=(page:number)=>pastures[page].zone===hillZone?'花语山坡':page===0?'后山牧场':'牧区 '+(page+1);
 export const berth=(i:number)=>pastures[regionOf(i)].slots.indexOf(i);
-export const pens=LIVESTOCK.map(a=>enclosures[berth(a.slot)]);
-export const productSpot=(i:number)=>({x:(berth(i)-(enclosures.length-1)/2)*87,y:-214});
+export const pens=LIVESTOCK.map(a=>layout(a.zone)[berth(a.slot)]);
+export const productSpot=(i:number)=>{
+    const count=pastures[regionOf(i)].slots.length;
+    const wide=count===2;
+    const x=(berth(i)-(count-1)/2)*(wide?174:87);
+    return {x:wide?x-51:x,y:wide?-236:-214,center:x,wide};
+};
 const poses=['idle','eat','happy'] as const;
 type Asset=Parameters<typeof orchardTexture>[0];
-const backdrop:Record<number,Asset>={0:'valley-ranch'};
 const atlasSpecs=[
     {sheet:'barn-friends',row:0,name:'Hen',swims:false},
     {sheet:'barn-friends',row:1,name:'DairyCow',swims:false},
     {sheet:'hill-friends',row:0,name:'Duck',swims:true},
-    {sheet:'hill-friends',row:1,name:'Sheep',swims:false}
+    {sheet:'hill-friends',row:1,name:'Sheep',swims:false},
+    {sheet:'bloom-friends',row:0,name:'AngoraRabbit',swims:false},
+    {sheet:'bloom-friends',row:1,name:'Goat',swims:false}
 ] as const;
 const art=LIVESTOCK.map(a=>atlasSpecs[a.art]);
-const areas=pastures.map(p=>backdrop[p.zone]??backdrop[0]);
+const areas:Asset[]=pastures.map(p=>p.zone===hillZone?'flower-hills':'valley-ranch');
 const paintings=Array.from(new Set<Asset>([...areas,...art.map(a=>a.sheet)]));
 
 // Use a separate, purely visual path for each actor. It never advances a
@@ -164,22 +178,38 @@ export class Pasture {
                 for(const id of new Set(areas)){
                     const view=uiNode(this.root,'Landscape-'+id);
                     this.landscapes.set(id,view);
-                    this.landscape(view,this.textures.get(id)!);
+                    this.landscape(view,this.textures.get(id)!,id);
                 }
                 this.install();
             }
             this.redraw();
         });
     }
-    private landscape(view:Node,bg:Texture2D){
+    private landscape(view:Node,bg:Texture2D,id:Asset){
         // Keep the buildings at their painted aspect ratio and fit all four
         // inside a 390-unit view. Only extend the outer bits of foliage.
         const k=460/bg.width,top=313;
         const tile=(name:string,x:number,y:number,w:number,h:number,col:number,row:number,cols:number,rows:number)=>{
             const frame=slice(bg,col,row,cols,rows);
             this.frames.push(frame);
-            place(picture(view,name),frame,x,y,w,h);
+            const sprite=picture(view,name);
+            place(sprite,frame,x,y,w,h);
+            return sprite.node;
         };
+        if(id==='flower-hills'){
+            // Keep both fences at the source aspect ratio. Mirror only the
+            // edges behind the HUD and navigation so the blossoms stay round.
+            const width=518,scale=width/bg.width,height=bg.height*scale,roof=350;
+            tile('Hills',0,roof-height/2,width,height,0,0,bg.width,bg.height);
+            const bottom=roof-height;
+            // Only the left edge contains a treetop. Extending the entire
+            // skyline would reflect the barn roof and the mountain peak.
+            const cut=Math.round(bg.width*.414),span=cut*scale;
+            tile('Sky',0,roof+125,width,251,cut,0,bg.width-cut,9);
+            tile('Blossoms',(span-width)/2,roof+48,span,97,0,0,cut,Math.round(96/scale)).setScale(1,-1,1);
+            tile('Flowers',0,bottom-132,width,265,0,bg.height*.79,bg.width,bg.height*.21).setScale(1,-1,1);
+            return;
+        }
         const margin=Math.round(bg.width*.076),mid=230-margin*k,side=258-mid;
         const layer=(name:string,upper:number,lower:number,row:number,rows:number)=>{
             const y=(upper+lower)/2,h=upper-lower+1;
@@ -285,7 +315,10 @@ export class Pasture {
             const p=pens[i],walker=this.ramblers[i],swim=art[i].swims;
             const left=this.bounce[i]=Math.max(0,this.bounce[i]-dt);
             const walking=left<=0&&walker.tick(dt);
-            const pose=left>0?2:walking?0:this.states[i];
+            // The hillside feeding frames show the actual crop. Let the first
+            // bite interrupt a walk, and reserve the hop for a happy reaction.
+            const chewing=art[i].sheet==='bloom-friends'&&this.states[i]===1;
+            const pose=left>0?(chewing?1:2):walking?0:this.states[i];
             if(this.poses[i]!==pose){
                 const frame=(swim?this.swimming:this.atlas)[i*poses.length+pose];
                 place(sp,frame,0,0,p.w,p.w*frame.rect.height/frame.rect.width);
@@ -294,12 +327,13 @@ export class Pasture {
             const a=this.time*(i%2?1.6:2.6)+i;
             const scale=1+(p.y-walker.y)*.00155;
             const lift=walking?Math.abs(Math.sin(walker.stride))*(i%2?1.7:2.7):Math.abs(Math.sin(a));
-            const jump=Math.abs(Math.sin(left*10.6))*left*25;
+            const jump=chewing?0:Math.abs(Math.sin(left*10.6))*left*25;
             actor.setPosition(walker.x,walker.y);
             actor.setScale(scale,scale,1);
             sp.node.setScale(walker.facing,1,1);
             sp.node.angle=walker.facing*(walking?2.3*Math.sin(walker.stride):pose===1?2.6*Math.sin(a*2):Math.sin(a));
-            const height=swim?sp.node.getComponent(UITransform)!.height*.5-1:p.w*(i%2 ? .44 : .47);
+            const height=swim?sp.node.getComponent(UITransform)!.height*.5-1:
+                p.w*(art[i].sheet==='bloom-friends' ? .55 : i%2 ? .44 : .47);
             sp.node.setPosition(0,height+(swim?Math.sin(a)*.9:jump+lift));
         });
     }

@@ -1,3 +1,4 @@
+import {clearGlyphs} from './FarmGlyphs';
 import {Graphics,Label,Node} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import {dot} from './FarmArt';
@@ -64,7 +65,7 @@ export class FarmHarvest {
                 age:0,crop:-1,x:0,y:0,side:1};
             if(f.crop!==crop){
                 f.crop=crop;
-                f.face.clear();
+                clearGlyphs(f.face);f.face.clear();
                 dot(f.face,0,0,17,'#FFD75B');
                 dot(f.face,0,0,15.5,'#FFFFE7');
                 cropIcon(f.face,0,0,crop,27);

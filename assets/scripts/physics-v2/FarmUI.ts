@@ -16,7 +16,7 @@ export interface FarmUI {
     tip(s:string):void;
     play(a:Action):boolean;
     choose(crop:number,slot:number):void;
-    findIngredient(crop:number,qty:number):void;
+    findIngredient(crop:number,qty:number,animal?:number):void;
     findProduct(i:number):void;
     ranchLocked():void;
     levels():void;

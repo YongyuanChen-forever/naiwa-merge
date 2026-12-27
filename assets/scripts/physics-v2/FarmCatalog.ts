@@ -16,12 +16,16 @@ export const CROP_CONFIG:CropSpec[]=[
     {id:'strawberry',slot:3,name:'草莓',time:900,cost:19,sell:12,xp:16,level:3,color:'#EF4160',art:3,starter:0,growthCoins:13,growthXp:12},
     {id:'pumpkin',slot:4,name:'南瓜',time:3600,cost:32,sell:20,xp:28,level:4,color:'#FA942A',art:4,starter:0,growthCoins:16,growthXp:14},
     {id:'watermelon',slot:5,name:'西瓜',time:14400,cost:48,sell:32,xp:48,level:5,color:'#86CB62',art:5,starter:0,growthCoins:19,growthXp:16},
+    {id:'wheat',slot:6,name:'小麦',time:1200,cost:23,sell:14,xp:18,level:6,color:'#E9AE39',art:6,starter:0,growthCoins:14,growthXp:13},
+    {id:'potato',slot:7,name:'土豆',time:2700,cost:29,sell:18,xp:25,level:7,color:'#CE9659',art:7,starter:0,growthCoins:15,growthXp:14},
 ];
 export const ANIMAL_CONFIG:AnimalSpec[]=[
     {id:'hen',slot:0,name:'母鸡',productId:'egg',product:'鸡蛋',unit:'枚',collectLabel:'收鸡蛋',level:1,herd:1,cost:18,feedId:'radish',time:60,sell:7,art:0,zone:0},
     {id:'cow',slot:1,name:'奶牛',productId:'milk',product:'牛奶',unit:'瓶',collectLabel:'挤牛奶',level:2,herd:1,cost:65,feedId:'corn',time:180,sell:18,art:1,zone:0},
     {id:'duck',slot:2,name:'白鸭',productId:'duck-egg',product:'鸭蛋',unit:'枚',collectLabel:'收鸭蛋',level:2,herd:2,cost:95,feedId:'tomato',time:120,sell:12,art:2,zone:0},
     {id:'sheep',slot:3,name:'绵羊',productId:'wool',product:'羊毛',unit:'团',collectLabel:'剪羊毛',level:3,herd:3,cost:160,feedId:'strawberry',time:300,sell:32,art:3,zone:0},
+    {id:'angora-rabbit',slot:4,name:'长毛兔',productId:'rabbit-fiber',product:'兔绒',unit:'团',collectLabel:'梳兔绒',level:5,herd:4,cost:225,feedId:'radish',time:480,sell:27,art:4,zone:1},
+    {id:'goat',slot:5,name:'山羊',productId:'goat-milk',product:'羊奶',unit:'瓶',collectLabel:'挤羊奶',level:6,herd:5,cost:340,feedId:'wheat',time:720,sell:48,art:5,zone:1},
 ];
 function indexed<T extends {slot:number;id:string}>(rows:T[],legacy:readonly string[]){
     const list=rows.slice().sort((a,b)=>a.slot-b.slot);

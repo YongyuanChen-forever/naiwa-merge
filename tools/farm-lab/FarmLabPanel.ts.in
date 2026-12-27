@@ -1,0 +1,130 @@
+import {Graphics,Node} from 'cc';
+import {uiNode,title,fillBox,hit,type Box} from '../render/UIPrimitives';
+import {CROPS,LIVESTOCK,husbandry,penOf} from './FarmCore';
+import {presets} from './FarmLab';
+import {farmLab as lab} from '../platform/CocosStorage';
+import type {Point} from '../ui/TouchInput';
+
+type Button=Box&{id:string;run:()=>void};
+const milk='#FFFAE9',ink='#21443B',green='#206954',orange='#AC4324',sand='#FBD570';
+export class FarmLabPanel{
+    private g:Graphics;
+    private buttons:Button[]=[];
+    private down:{point:Point;button?:Button}|null=null;
+    private page=0;
+    private crop=0;
+    private animal=0;
+    private notice='';
+    private scene='home';
+    open=false;
+    constructor(parent:Node,private readonly reload:(timeOnly:boolean)=>void){
+        this.g=uiNode(parent,'FarmLabPanel').addComponent(Graphics);
+        this.draw();
+    }
+    change(scene:string){this.scene=scene;this.open=false;this.cancel();this.draw();}
+    private buttonAt(p:Point){return this.buttons.find(b=>hit(b,p.x,p.y));}
+    begin(p:Point){
+        const button=this.buttonAt(p);
+        if(!button&&!this.open)return false;
+        this.down={point:p,button};
+        return true;
+    }
+    move(p:Point){
+        const d=this.down;
+        if(!d)return false;
+        if(Math.hypot(p.x-d.point.x,p.y-d.point.y)>12)d.button=undefined;
+        return true;
+    }
+    cancel(){this.down=null;}
+    end(p:Point){
+        if(!this.move(p))return false;
+        const b=this.down?.button;
+        this.cancel();
+        if(b&&b===this.buttonAt(p)){
+            this.notice='';
+            try{b.run();}
+            catch(e){this.notice=e instanceof Error?e.message:'操作未完成';}
+            this.draw();
+        }
+        return true;
+    }
+    private draw(){
+        const g=this.g;
+        for(const n of g.node.children.slice())n.destroy();
+        g.clear();this.buttons=[];
+        const word=(s:string,x:number,y:number,w:number,size=17,color=ink)=>{
+            title(g.node,'LabLabel',s,w,size,color).node.setPosition(x,y);
+        };
+        const button=(id:string,s:string,x:number,y:number,w:number,run:()=>void,bg=green,h=53)=>{
+            fillBox(g,x,y-2,w,h-3,Math.min(h/3,13),'#213E35');
+            fillBox(g,x,y,w,h-3,Math.min(h/3,13),bg);
+            word(s,x,y,w-6,h<30?13:17,bg===sand?ink:milk);
+            this.buttons.push({id,x,y,w,h,run});
+        };
+        if(!this.open){
+            if(this.scene==='home')button('lab','测试档 · 调试',-133,351,104,()=>{this.open=true;},orange,50);
+            else if(this.scene==='farm')button('lab','测试档 · 调试',85,378,114,()=>{this.open=true;},orange,21);
+            else{fillBox(g,0,378,74,21,7,orange);word('测试档',0,378,70,14,milk);}
+            return;
+        }
+        fillBox(g,0,0,384,744,24,ink);
+        fillBox(g,0,-35,372,605,20,milk);
+        word('农场调试中心',-96,330,170,22,milk);
+        button('close','返回',127,330,94,()=>{this.open=false;},sand);
+        const book=lab.open(),f=book.data.self,at=lab.now(),issue=book.issue;
+        const time=new Date(at+28800000).toISOString().slice(5,16).replace('T',' ');
+        word('测试档  ·  北京时间 '+time,0,286,348,16,sand);
+        ['预设与备份','资源等级','动物时钟'].forEach((s,i)=>{
+            button('tab-'+i,s,(i-1)*119,228,113,()=>{this.page=i;},this.page===i?sand:green);
+        });
+        word(issue?'存档错误  '+issue:
+            '种植 '+f.level+'   畜牧 '+husbandry(f).level+'   金币 '+f.coins+'   钻石 '+(f.tasks?.gems??0),0,174,345,16,issue?orange:ink);
+        const apply=(fn:()=>void,timeOnly=false)=>{
+            fn();this.reload(timeOnly);this.notice='已更新测试档';
+        };
+        if(this.page===0){
+            presets.forEach((s,i)=>button('preset-'+i,s,i%2?89:-89,122-68*Math.floor(i/2),168,
+                ()=>apply(()=>lab.preset(s)),i>=7?orange:green));
+            button('reset','重置测试档',89,-150,168,()=>apply(()=>lab.reset()),orange);
+            button('backup','备份测试档',-89,-232,168,()=>{lab.saveBackup();this.notice='已备份测试档和时钟';},sand);
+            button('restore','还原备份',89,-232,168,()=>apply(()=>lab.restore()),sand);
+            word('切换预设会替换当前测试档',0,-294,330,16);
+        }else if(issue){
+            word('从“预设与备份”还原或重置',0,0,338,18,orange);
+        }else if(this.page===1){
+            const row=(s:Parameters<typeof lab.adjust>[0],n:number,y:number,step:number)=>{
+                word(s+' '+n,0,y,154,18);
+                for(const sign of [-1,1]){
+                    button(s+sign,(sign<0?'−':'+')+step,sign*126,y,91,
+                        ()=>apply(()=>lab.adjust(s,sign*step,this.crop)));
+                }
+            };
+            row('金币',f.coins,120,100);row('钻石',f.tasks?.gems??0,53,1);
+            row('种植',f.level,-14,1);row('畜牧',husbandry(f).level,-81,1);
+            this.selector(CROPS,this.crop,-154,i=>{this.crop=i;},button,word);
+            row('种子',f.seeds[this.crop],-220,3);row('饲料',f.stock[this.crop],-287,5);
+        }else{
+            const i=this.animal,p=penOf(f,i);
+            this.selector(LIVESTOCK,i,115,k=>{this.animal=k;},button,word);
+            const state=!p.owned?'未养':!p.readyAt?'待喂':p.readyAt>at?'在产':'可收';
+            (['未养','待喂','在产','可收'] as const).forEach((s,k)=>{
+                button('animal-'+k,s,(k-1.5)*88,38,80,()=>apply(()=>lab.animal(i,s)),state===s?sand:green);
+            });
+            word('状态调整不会领取奖励',0,-26,335,16);
+            word('推进测试时钟',0,-92,335,20);
+            (['成熟','产出','午夜前','次日'] as const).forEach((s,k)=>{
+                button('time-'+k,['全部成熟','全部产出','23:59:30','次日 00:00'][k],k%2?89:-89,k<2?-156:-226,166,
+                    ()=>apply(()=>lab.advance(s),true));
+            });
+            word('收获、收取和领奖仍需手动操作',0,-294,330,16);
+        }
+        word(this.notice||'测试档与正式档隔离',0,-354,350,15,sand);
+    }
+    private selector(items:{name:string}[],index:number,y:number,set:(i:number)=>void,
+        button:(id:string,s:string,x:number,y:number,w:number,run:()=>void,bg:string)=>void,
+        word:(s:string,x:number,y:number,w:number,size:number)=>void){
+        word(items[index].name,0,y,148,20);
+        for(const step of [-1,1])button('select'+step,step<0?'上一个':'下一个',126*step,y,91,
+            ()=>set((index+step+items.length)%items.length),sand);
+    }
+}

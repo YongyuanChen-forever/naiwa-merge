@@ -77,7 +77,8 @@ export function penOf(f:Farm,i:number):Readonly<Pen>{
 }
 export function spareFeed(f:Farm,i:number,now:number){
     const crop=LIVESTOCK[i].feed;
-    return Math.max(0,f.stock[crop]-reservedStock(f,now)[crop]);
+    // Read-only previews can receive a six-slot snapshot before FarmBook pads it.
+    return Math.max(0,(f.stock[crop]??0)-reservedStock(f,now)[crop]);
 }
 const gate=ORIGINAL_CROPS.findIndex(id=>id===rule.ranchGate);
 const milestone=2*gate+(rule.ranchAction==='harvest'?2:1);

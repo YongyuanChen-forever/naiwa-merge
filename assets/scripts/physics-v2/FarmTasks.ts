@@ -37,11 +37,11 @@ function tick(ui:FarmUI,x:number,y:number){
 }
 
 // Keep a single opening gesture and never claim rewards from the sign.
-export function taskSign(ui:FarmUI,x:number,y:number,herd=false){
+export function taskSign(ui:FarmUI,x:number,y:number,herd=false,animal=-1){
     const {g,box,word}=ui,{main,recommended,daily,blocked,herd:all}=farmTasks(ui.me,ui.now);
     const back=ui.returnTask;
     const focus=back&&daily.find(t=>t.key===back.key);
-    const task=focus??(back?(back.herd?herdGoal(ui,back,all,recommended):main):herd?recommended:main);
+    const task=focus??(back?(back.herd?herdGoal(ui,back,all,recommended):main):herd?herdGoal(ui,{animal,herd},all,recommended):main);
     const growth=ready(main)||all.some(ready);
     const w=herd?112:85;
     box(x,y-3,w+1,44,wood,13);box(x,y,w,43,'#F2AA4A',12);box(x,y+1,w-6,38,paper,10);
@@ -118,8 +118,10 @@ function portraits(ui:FarmUI,view:TaskView,herd:FarmTask[],active:number,portrai
         ui.area(id,x,y,70,61,()=>{view.animal=i;});
     });
     if(paging){
-        const next=(start+perPage)%animals.length;
-        ui.button('换组',111,y,64,()=>{view.animal=animals[next];},'#F5DEAE',49,16,'','task-next-group');
+        const next=start+perPage<animals.length?start+perPage:0;
+        const page=Math.floor(start/perPage)+1;
+        ui.button(page+'/'+Math.ceil(animals.length/perPage)+' ›',111,y,69,
+            ()=>{view.animal=animals[next];},'#F5DEAE',57,17,'','task-next-group');
         if(animals.some(i=>!visible.includes(i)&&earned(i)))tick(ui,137,y+16);
     }
 }

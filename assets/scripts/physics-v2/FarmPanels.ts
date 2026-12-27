@@ -1,3 +1,4 @@
+import {glyph} from './FarmGlyphs';
 import {GROWTH_RULES} from './FarmCatalog';
 import {pastures} from './FarmPasture';
 import type {Graphics} from 'cc';
@@ -131,6 +132,18 @@ function supplies(ui:FarmUI,region:number,turn:()=>void){
     }
     // No single product shrinks to fit extra zones. Each shelf targets the
     // matching area and prefers an owned animal over a purchase prospect.
+    if(slots.length===2&&pastures.length>1){
+        for(const [k,slot] of slots.entries()){
+            const x=k?103:-27;
+            ui.box(x-64,y,2,58,'#D8984C',1);
+            productArt(g,x-35,y,slot,46);
+            const count=penOf(f,slot).stock,free=sellableProduct(f,slot,now);
+            ui.word(LIVESTOCK[slot].product+' ×'+count,x+18,y+8,72,17,wood);
+            ui.word(free===count?'牧区 ›':free?'可卖 '+free+' ›':'已预留 ›',x+18,y-14,72,15,green);
+            ui.area('stock-products-'+slot,x,y,126,76,()=>ui.findProduct(slot));
+        }
+        return;
+    }
     const split=slots.length>2;
     ui.box(-93,y,2,58,'#D8984C',1);
     if(split)ui.box(37,y,2,58,'#D8984C',1);
@@ -206,18 +219,26 @@ export class FarmPanels {
             if(free)kinds++;
         });
         for(let row=0;row<rowsPerShelf;row++){
-            const y=paged?102-137*row:127-156*row;
+            const remaining=CROPS.length-capacity*this.shelfPage-columns*row;
+            if(remaining<=0)break;
+            const display=!row&&remaining<columns;
+            const y=display?5:paged?102-137*row:127-156*row;
             shelf(ui,y-35);
             for(let col=0;col<columns;col++){
                 const i=capacity*this.shelfPage+columns*row+col;
                 if(!CROPS[i])continue;
-                const x=(col-1)*116,n=f.stock[i]??0,free=Math.max(0,n-keep[i]);
+                const x=remaining<columns?(col-(remaining-1)/2)*160:(col-1)*116,n=f.stock[i]??0,free=Math.max(0,n-keep[i]);
                 const id='stock-crop-'+i;
-                basket(ui,x,y-(ui.pressed===id?3:0),i,n,free);
+                const art=CROPS[i].art,cy=y-(ui.pressed===id?3:0);
+                if(display&&n&&(art===6||art===7)){
+                    oval(g,x,cy-26,70,13,wood,111);
+                    glyph(g,art===6?10:11,x,cy+39,141);
+                    if(free<n)ui.word(free?'可卖 '+free:'已预留',x,cy+126,96,16,milk);
+                }else basket(ui,x,cy,i,n,free);
                 ui.box(x,y-52,97,33,wood,9);
                 ui.box(x,y-50,94,30,n?milk:'#F1D5A5',8);
                 ui.word(CROPS[i].name+(n?' ×'+n+' ›':''),x,y-50,89,17,n?green:brown,!!n);
-                if(n)ui.area(id,x,y,111,paged?132:140,()=>{this.sheet={kind:'crop',crop:i,quote};});
+                if(n)ui.area(id,x,display?y+23:y,display?151:111,display?180:paged?132:140,()=>{this.sheet={kind:'crop',crop:i,quote};});
             }
         }
         supplies(ui,this.region,()=>{this.region=(this.region+1)%pastures.length;});

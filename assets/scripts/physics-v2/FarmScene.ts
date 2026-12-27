@@ -1,3 +1,4 @@
+import {clearGlyphs} from './FarmGlyphs';
 import {Graphics,Mask,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
@@ -163,7 +164,7 @@ export class FarmScene {
             const key=[grid.side,next,available,p===undefined,p?.fed,p?.crop,p?.wet,p?.trouble,taken,p&&now-p.start>=(p.end-p.start)*.27,growth,focused].join('|');
             if(this.keys[i]===key)continue;
             this.painted[i]={plant:p??null,at:now};
-            const g=this.plots[i];g.clear();plot(g,i,p,now,focused,taken,next,available,grid);this.keys[i]=key;
+            const g=this.plots[i];clearGlyphs(g);g.clear();plot(g,i,p,now,focused,taken,next,available,grid);this.keys[i]=key;
         }
         this.tick(0);
     }

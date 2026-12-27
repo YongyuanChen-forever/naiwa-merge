@@ -9,19 +9,22 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const source = resolve(__dirname,'../assets/scripts/physics-v2');
 const prefix = pathToFileURL(source).href+'/';
-const variants = { live:[6,4], season1:[12,8], season2:[14,9] };
+const variants = { legacy:[6,4], live:[8,6], season1:[12,8], season2:[14,9] };
 const T = Date.UTC(2026,0,6,0); // Beijing 08:00. Two full tours fit in this day.
 const plantId = slot => 'trial-crop-'+slot;
 const animalId = slot => 'trial-pet-'+slot;
 
 function extend(text,variant) {
     const [crops,animals]=variants[variant];
+    const start='export const CROPS=indexed';
+    assert.ok(text.includes(start),'Inject prior to the production catalog indexing and validation');
+    if(variant==='legacy')return text.replace(start,'CROP_CONFIG.splice(6); ANIMAL_CONFIG.splice(4);\n'+start);
     const plants=[],pets=[];
-    for(let slot=6;slot<crops;slot++)plants.push({
+    for(let slot=variants.live[0];slot<crops;slot++)plants.push({
         id:plantId(slot),slot,name:'试种'+slot,time:40+slot,cost:10+slot,sell:5+slot,xp:15+slot,
         level:7,color:'#67AF60',art:0,starter:0,growthCoins:22+slot,growthXp:12+slot,
     });
-    for(let slot=4;slot<animals;slot++)pets.push({
+    for(let slot=variants.live[1];slot<animals;slot++)pets.push({
         id:animalId(slot),slot,name:'试养'+slot,productId:'trial-product-'+slot,product:'样品'+slot,
         unit:'份',collectLabel:'收样品',level:7,herd:4,cost:90+slot,feedId:plantId(slot+2),
         time:35+slot,sell:20+slot,art:0,zone:Math.floor(slot/4),
@@ -33,8 +36,6 @@ function extend(text,variant) {
         {kind:'building',id:'trial-barn',name:'试验谷仓',level:7,herd:4,pasture:true},
         {kind:'scene',id:'trial-hill',name:'试验山坡',level:7,herd:4,pasture:true},
     ];
-    const start='export const CROPS=indexed';
-    assert.ok(text.includes(start),'Inject prior to the production catalog indexing and validation');
     return text.replace(start,inject+start)+'\nUNLOCKS.push(...'+JSON.stringify(extras)+');\n';
 }
 const hooks=registerHooks({
@@ -57,7 +58,7 @@ const games={};
 before(async()=>{
     for(const variant of Object.keys(variants)){
         const load=name=>import(prefix+'Farm'+name+'.ts?test_catalog='+variant);
-        games[variant]={...await load('Core'),...await load('Book')};
+        games[variant]={...await load('Core'),...await load('Book'),...await load('Supply')};
     }
 });
 after(()=>hooks.deregister());
@@ -67,17 +68,19 @@ test('production and two separate in-memory catalog additions register gated cro
         const game=games[variant],f=game.makeFarm(T);
         assert.equal(game.CROPS.length,crops);
         assert.equal(game.LIVESTOCK.length,animals);
+        assert.deepEqual(game.CROPS.slice(0,6),games.legacy.CROPS);
+        assert.deepEqual(game.LIVESTOCK.slice(0,4),games.legacy.LIVESTOCK);
         assert.deepEqual(f.seeds.slice(6),Array(crops-6).fill(0));
         assert.equal(f.ranch,undefined);
         assert.ok(!game.availableUnlocks(f).some(g=>g.id.startsWith('trial-')));
         for(let i=6;i<crops;i++){
-            assert.equal(game.CROPS[i].id,plantId(i));
+            assert.equal(game.CROPS[i].id,['wheat','potato'][i-6]??plantId(i));
             assert.equal(f.stock[i],0);
             assert.ok(!game.cropOpen(f,i));
         }
         for(let i=4;i<animals;i++){
-            assert.equal(game.LIVESTOCK[i].id,animalId(i));
-            assert.equal(game.LIVESTOCK[i].feed,i+2);
+            assert.equal(game.LIVESTOCK[i].id,['angora-rabbit','goat'][i-4]??animalId(i));
+            assert.equal(game.LIVESTOCK[i].feed,[0,6][i-4]??i+2);
             assert.deepEqual(game.penOf(f,i),{owned:false,readyAt:0,stock:0});
         }
     }
@@ -92,7 +95,7 @@ function port(raw){
 // A 1.1.15-format save with six stock entries and a paused production timer.
 // Login and harvest have both already been claimed. Water is done and unpaid.
 function oldSave(id,count,slots=4,gathered=0){
-    const g=games.live,v=new g.FarmBook(port(),T).data,f=v.self;
+    const g=games.legacy,v=new g.FarmBook(port(),T).data,f=v.self;
     for(const farm of [f,...v.homes])delete farm.seedId;
     const day=g.dayOf(T);
     Object.assign(f,{
@@ -132,20 +135,46 @@ function session(game,p,now=T){
     return s;
 }
 
+test('the original six crops still support five full tours on six beds with no gifted coins',()=>{
+    const g=games.legacy,s=session(g,port());
+    assert.equal(s.f.plots.length,6);
+    for(let id=1;id<=60;id++){
+        const {crop,goal,kind,count,level,key,coins,xp}=s.tasks.main,round=Math.floor((id-1)/12);
+        assert.deepEqual([s.tasks.main.id,goal,count,level],[id,Math.min(6,3+round),0,g.CROPS[crop].level]);
+        assert.ok(s.f.level>=level);
+        assert.equal(key,'grow:'+round+':'+(id%2?'plant':'harvest')+':'+g.CROPS[Math.floor((id-1)%12/2)].id);
+        if(kind==='plant')seed(s,crop,goal);
+        else{
+            assert.equal(kind,'harvest');
+            s.now+=g.CROPS[crop].time*1000;
+            s.play({type:'reap'});
+        }
+        assert.equal(s.tasks.main.count,goal);
+        const old=s.f,up=Number(old.xp+xp>=old.level*18);
+        s.claim('claimGrowth',s.tasks.main);
+        assert.deepEqual([s.f.level,s.f.xp,s.f.coins,s.f.bags,g.diamonds(s.f)],
+            [old.level+up,old.xp+xp-up*old.level*18,old.coins+coins+up*10,old.bags+up,0]);
+        const paid=s.p.raw;
+        assert.match(s.book.play({type:'claimGrowth',slot:id,crop:g.dayOf(s.now),quote:key},s.now),/更新/);
+        assert.equal(s.p.raw,paid);
+    }
+});
+
 test('first 60 historic task IDs retain their crop, phase, quantity and payout with either pen layout',()=>{
     for(let id=1;id<=60;id++){
         const crop=Math.floor((id-1)/2)%6,harvest=id%2===0,round=Math.floor((id-1)/12);
         const goal=Math.min(6,3+round),gathered=harvest?0:1;
-        for(const slots of [2,4]){
+        for(const slots of [2,4])for(const game of [games.live,games.season1,games.season2]){
             const p=oldSave(id,2,slots,gathered),old=JSON.parse(p.raw).data.self;
-            const s=session(games.season1,p),g=s.game;
+            const s=session(game,p),g=s.game;
             assert.deepEqual(s.f.ranch,old.ranch);
             assert.equal(g.husbandry(s.f).level,3);
             assert.equal(g.ranchOpen(s.f),true);
             assert.deepEqual(s.f.ticket,old.ticket);
-            assert.deepEqual(s.f.stock,[...old.stock,...Array(6).fill(0)]);
-            assert.deepEqual(s.f.seeds,[...old.seeds,...Array(6).fill(0)]);
-            const original=games.live.farmTasks(old,T).main;
+            const added=Array(g.CROPS.length-6).fill(0);
+            assert.deepEqual(s.f.stock,[...old.stock,...added]);
+            assert.deepEqual(s.f.seeds,[...old.seeds,...added]);
+            const original=games.legacy.farmTasks(old,T).main;
             assert.equal(original.goal,goal);
             assert.equal(original.kind,harvest?'harvest':'plant');
             assert.equal(original.crop,crop);
@@ -154,7 +183,7 @@ test('first 60 historic task IDs retain their crop, phase, quantity and payout w
             assert.deepEqual(s.tasks.main,original);
             s.book.refresh(T);
             assert.equal(s.book.issue,undefined);
-            const r=session(games.season1,p);
+            const r=session(game,p);
             assert.equal(r.f.tasks.version,2);
             assert.equal(r.f.tasks.gathered,gathered);
             assert.deepEqual(r.tasks.main,original);
@@ -189,11 +218,11 @@ test('the old reward is paid once, early harvests roll over and base economy rem
     const reboot=session(games.season2,p);
     assert.deepEqual(reboot.tasks,s.tasks);
     assert.equal(reboot.f.ranch.pens.length,2);
-    const f=games.live.makeFarm(T);
+    const f=games.legacy.makeFarm(T);
     f.level=s.f.level;f.orders=7;f.ticket=s.f.ticket;f.picnic=3;
     f.stock=s.f.stock.slice(0,6);
-    assert.equal(s.game.extraValue(s.f,T),games.live.extraValue(f,T));
-    assert.deepEqual(s.game.reservedStock(s.f,T).slice(0,6),games.live.reservedStock(f,T));
+    assert.equal(s.game.extraValue(s.f,T),games.legacy.extraValue(f,T));
+    assert.deepEqual(s.game.reservedStock(s.f,T).slice(0,6),games.legacy.reservedStock(f,T));
     assert.deepEqual(s.game.CROPS.slice(0,6).map(c=>[c.cost,c.sell,c.time,c.xp]),[
         [3,2,30,4],[6,4,90,7],[11,7,300,10],[19,12,900,16],[32,20,3600,28],[48,32,14400,48],
     ]);
@@ -203,6 +232,100 @@ test('the old reward is paid once, early harvests roll over and base economy rem
     s.play({type:'order',slot:7});
     assert.deepEqual(s.f.ticket,{id:8,i:2,qty:5,price:75});
     assert.equal(s.f.coins,before+64+37);
+});
+
+test('ordinary tickets, picnic requirements and all old meal rotations ignore the extra feed and milk',()=>{
+    const {legacy,live}=games;
+    assert.deepEqual(live.PICNIC,legacy.PICNIC);
+    for(let level=1;level<=8;level++){
+        for(let id=0;id<60;id++)assert.deepEqual(live.issue(id,level),legacy.issue(id,level));
+        for(let bits=0;bits<4;bits++){
+            const f=legacy.makeFarm(T);
+            f.level=level;
+            if(bits>0){
+                if(bits>=2&&level<2)continue;
+                f.ranch={version:1,revision:55,collected:24,at:T,pens:[1,2].map(bit=>
+                    ({owned:!!(bits&bit),readyAt:0,stock:0}))};
+            }
+            const next=structuredClone(f);
+            next.stock.push(0,0);next.seeds.push(0,0);
+            if(level>=6&&bits){
+                next.ranch.version=2;
+                next.ranch.pens.push(live.emptyPen(),live.emptyPen(),{...live.emptyPen(),owned:true},
+                    {owned:true,stock:2,readyAt:0});
+            }
+            assert.ok(legacy.validFarm(f)&&live.validFarm(next));
+            for(let day=0;day<12;day++){
+                const now=T+day*86400000;
+                assert.deepEqual(live.dailyMenu(next,now),legacy.dailyMenu(f,now));
+                assert.equal(live.reservedProduct(next,5,now),0);
+            }
+        }
+    }
+});
+
+test('an active 1.1.16 board, paid milestones, ready times and old route survive 6/4 → 8/6 → 12/8 → 14/9',()=>{
+    const p=oldSave(23,0),prior=session(games.legacy,p);
+    prior.play({type:'enterTasks'});
+    seed(prior,5,3);
+    prior.claim('claimDaily',prior.tasks.daily[2]);
+    prior.now+=30000;
+    prior.play(prior.ranch('collectAnimal',0));
+    const paid=prior.tasks.herd.find(t=>t.animal===0&&t.kind==='collectAnimal');
+    prior.claim('claimHerd',paid);
+    prior.play(prior.ranch('feedAnimal',0));
+    const old=p.raw,live=session(games.live,p,prior.now);
+    assert.deepEqual(live.f.tasks,prior.f.tasks);
+    assert.deepEqual(live.f.ranch,prior.f.ranch);
+    assert.deepEqual(live.tasks,prior.tasks);
+    assert.equal(live.f.tasks.tour,undefined);
+    assert.equal(live.game.diamonds(live.f),5);
+    assert.match(live.book.play({type:'claimHerd',quote:paid.key,slot:0,crop:live.game.dayOf(live.now)},live.now),/更新/);
+    assert.equal(p.raw,old);
+    completePair(live,5);
+    assert.equal(live.tasks.main.id,25);
+    assert.deepEqual(live.f.tasks.tour.route,live.game.CROPS.map(c=>c.id));
+    for(let i=0;i<6;i++)completePair(live,i);
+    seed(live,6,2);
+    const r=session(games.season1,p,live.now);
+    assert.deepEqual(r.f.tasks,live.f.tasks);
+    assert.deepEqual(r.f.plots,live.f.plots);
+    for(let i=6;i<8;i++)completePair(r,i);
+    assert.equal(r.tasks.main.id,41);
+    assert.deepEqual(r.f.tasks.tour.route,r.game.CROPS.map(c=>c.id));
+    const last=session(games.season2,p,r.now);
+    assert.deepEqual(last.f.tasks,r.f.tasks);
+    assert.deepEqual(last.f.ranch,live.f.ranch);
+    assert.equal(last.f.tasks.tour.route.length,12);
+    assert.deepEqual(last.tasks.daily,prior.tasks.daily);
+});
+
+test('partial seven-crop and five-pen archives retain their seventh stock and leave only new slots empty',()=>{
+    const p=oldSave(14,2),saved=JSON.parse(p.raw),f=saved.data.self;
+    f.seeds.push(2);f.stock.push(7);
+    f.ranch.collected=24;f.ranch.revision=60;
+    f.ranch.pens.push({owned:true,readyAt:T+480000,stock:3});
+    p.raw=JSON.stringify(saved);
+    const s=session(games.live,p);
+    assert.deepEqual(s.f.stock,[...f.stock,0]);
+    assert.deepEqual(s.f.seeds,[...f.seeds,0]);
+    assert.deepEqual(s.f.ranch,f.ranch);
+    assert.deepEqual(s.game.penOf(s.f,5),s.game.emptyPen());
+    const before=p.raw;
+    assert.equal(p.writes,0);
+    assert.match(s.book.play({...s.ranch('adopt',5),cost:1},T),/价格/);
+    assert.equal(p.raw,before);
+    s.play(s.ranch('adopt',5));
+    const r=session(games.live,p,T+1000);
+    assert.deepEqual(r.f.ranch.pens.slice(0,5),f.ranch.pens);
+    assert.deepEqual(r.f.ranch.pens[5],{owned:true,stock:0,readyAt:0});
+    assert.equal(r.f.ranch.pens[4].readyAt-r.now,479000);
+    assert.equal(r.f.coins,f.coins-340);
+    const oldReader=new games.legacy.FarmBook(p,r.now),updated=p.raw;
+    assert.equal(oldReader.issue,'invalid-save');
+    oldReader.refresh(T+86400000);
+    oldReader.retry();
+    assert.equal(p.raw,updated);
 });
 function seed(s,slot,count){
     const cost=s.game.CROPS[slot].cost;
@@ -230,11 +353,33 @@ function completePair(s,slot){
     s.claim('claimGrowth',s.tasks.main);
 }
 
+test('earning level six at the boundary includes wheat, level seven mid-tour defers potatoes to the next route',()=>{
+    const p=oldSave(12,3),saved=JSON.parse(p.raw);
+    Object.assign(saved.data.self,{level:5,xp:72});
+    p.raw=JSON.stringify(saved);
+    const s=session(games.live,p);
+    assert.equal(s.tasks.main.xp,18);
+    s.claim('claimGrowth',s.tasks.main);
+    assert.equal(s.f.level,6);
+    const route=s.game.CROPS.slice(0,7).map(c=>c.id);
+    for(let i=0;i<7;i++){
+        assert.deepEqual(s.f.tasks.tour.route,route);
+        if(i===6){
+            assert.ok(s.game.cropOpen(s.f,7));
+            assert.equal(s.f.seeds[7],0);
+            assert.deepEqual(session(games.live,p,s.now).f.tasks.tour.route,route);
+        }
+        completePair(s,i);
+    }
+    assert.equal(s.tasks.main.id,27);
+    assert.deepEqual(s.f.tasks.tour.route,[...route,'potato']);
+});
+
 test('two catalog installations keep tours pinned, unlock new pens on earned XP and preserve active production',()=>{
     const p=oldSave(24,4),s=session(games.season1,p),g=s.game;
     const unlocked=()=>g.availableUnlocks(s.f).filter(u=>u.id.startsWith('trial-')).map(u=>u.id);
     assert.equal(g.husbandry(s.f).level,3);
-    assert.deepEqual(unlocked(),g.CROPS.slice(6).map(c=>c.id));
+    assert.deepEqual(unlocked(),g.CROPS.slice(8).map(c=>c.id));
     const old=p.raw;
     assert.match(s.book.play(s.ranch('adopt',7),T),/畜牧 4 级/);
     assert.equal(p.raw,old);

@@ -15,6 +15,7 @@ const { DAILY_GEMS } = require(resolve(src,'FarmCatalog.ts'));
 const { drawDaily, dailyKey, validPick } = require(resolve(src,'FarmDaily.ts'));
 const T = Date.UTC(2026,0,1,4), DAY = 86400000, MIDNIGHT = Date.UTC(2026,0,1,16);
 const names = ['hen','cow','duck','sheep'];
+const six = [...names,'angora-rabbit','goat'];
 const animal = name => LIVESTOCK.findIndex(a => a.id === name);
 const veg = id => CROPS.findIndex(c => c.id === id);
 function village(now,owned = names) {
@@ -27,8 +28,9 @@ function village(now,owned = names) {
     f.plots[1].trouble = 'weed';
     if (owned.length) {
         const version = owned.some(id => animal(id)>1)?2:1;
-        f.ranch = {version,at:now,revision:100,collected:8,
-            pens:LIVESTOCK.slice(0,version===1?2:4).map(a=>({owned:owned.includes(a.id),readyAt:0,stock:0}))};
+        const hill = owned.some(id => animal(id)>3);
+        f.ranch = {version,at:now,revision:100,collected:hill?24:8,
+            pens:LIVESTOCK.slice(0,version===1?2:hill?6:4).map(a=>({owned:owned.includes(a.id),readyAt:0,stock:0}))};
     }
     assert.ok(validRanch(f));
     return f;
@@ -62,44 +64,58 @@ function board(f,now,seed,recent=[]) {
 
 test('45 Beijing days per profile • replay, daily variety, farm/ranch mix and shared diamond budget',()=>{
     const coverage = new Set(), summary = [];
-    for(const mode of ['locked','hen','cow','duck+sheep','working','reserved','ready','all','23:59']){
+    for(const mode of ['locked','hen','cow','duck+sheep','working','reserved','ready','all','23:59',
+        'six','six-working','six-ready','six-reserved','six-23:59','one-radish','hill-only']){
         let singles=0,doubles=0,checkins=0;
         const different=new Set(),recent=[];
         for(let n=0;n<45;n++) {
-            const tick=mode==='23:59'?MIDNIGHT-60000:T;
+            const last=mode.endsWith('23:59');
+            const tick=last?MIDNIGHT-60000:T;
             const now=tick+n*DAY;
-            const f=village(now,mode==='locked'?[]:mode==='hen'||mode==='cow'?[mode]:names);
-            if(mode==='reserved'||mode==='ready')f.stock=reservedStock(f,now);
+            const expanded=mode.startsWith('six')||mode==='hill-only'||mode==='one-radish';
+            const f=village(now,mode==='locked'?[]:mode==='hen'||mode==='cow'?[mode]:expanded?six:names);
+            if(mode.endsWith('reserved')||mode.endsWith('ready')||mode==='one-radish'||mode==='hill-only')
+                f.stock=reservedStock(f,now);
+            if(mode==='one-radish')f.stock[veg('radish')]++;
+            if(mode==='hill-only'){
+                f.stock[veg('wheat')]++;
+                f.ranch.pens[animal('angora-rabbit')].readyAt=now+60000;
+            }
             if(mode==='duck+sheep')for(const id of ['hen','cow']){
                 const food=LIVESTOCK[animal(id)].feed;
                 f.stock[food]=reservedStock(f,now)[food];
             }
-            if(mode==='working'||mode==='ready')f.ranch.pens.forEach((p,i)=>{
-                p.readyAt=mode==='ready'?now:now+500*LIVESTOCK[i].time;
+            if(mode.endsWith('working')||mode.endsWith('ready'))f.ranch.pens.forEach((p,i)=>{
+                p.readyAt=mode.endsWith('ready')?now:now+500*LIVESTOCK[i].time;
             });
             assert.ok(validRanch(f));
             const tasks=board(f,now,12345,recent);
             const keys=tasks.map(dailyKey).sort();
-            if(mode!=='23:59')assert.notDeepEqual(keys,recent[0]);
-            if(mode==='23:59')assert.deepEqual(keys,['login','viewField','viewStorage']);
+            if(!last)assert.notDeepEqual(keys,recent[0]);
+            if(last)assert.deepEqual(keys,['login','viewField','viewStorage']);
             different.add(keys.join(' '));
             if(keys.includes('login'))checkins++;
             recent.unshift(keys);recent.length=Math.min(recent.length,3);
             const herd=tasks.filter(t=>t.animal>=0);
-            if(['locked','reserved','23:59'].includes(mode))assert.equal(herd.length,0);
+            if(mode==='locked'||mode.endsWith('reserved')||last)assert.equal(herd.length,0);
             else assert.ok(herd.length===1||herd.length===2);
-            if(mode==='ready')assert.ok(herd.every(t=>t.kind==='collectAnimal'));
+            if(mode.endsWith('ready'))assert.ok(herd.every(t=>t.kind==='collectAnimal'));
+            if(mode==='one-radish'){
+                assert.equal(herd.length,1);
+                assert.ok(['hen','angora-rabbit'].includes(LIVESTOCK[herd[0].animal].id));
+            }
+            if(mode==='hill-only')assert.ok(herd.every(t=>t.animal===4||t.animal===5));
             if(mode==='duck+sheep')assert.ok(herd.every(t=>['duck','sheep'].includes(LIVESTOCK[t.animal].id)));
             if(herd.length===1)singles++;
             if(herd.length===2)doubles++;
             for(const task of herd)coverage.add(dailyKey(task));
         }
-        if(mode!=='23:59')assert.ok(checkins<45);
+        if(!mode.endsWith('23:59'))assert.ok(checkins<45);
         if(mode==='all')assert.ok(doubles>0&&doubles<singles);
         summary.push({mode,boards:different.size,singles,doubles,checkins});
     }
     console.table(summary);
-    for(const id of names)for(const verb of ['feedAnimal','collectAnimal'])assert.ok(coverage.has(verb+':'+id));
+    for(const id of six)for(const verb of ['feedAnimal','collectAnimal'])assert.ok(coverage.has(verb+':'+id));
 });
 test('no unavailable seeds, purchase, timer shortcut or tomorrow-only production is required',()=>{
     const now=MIDNIGHT-70000;
@@ -136,6 +152,70 @@ test('one unit of feed cannot serve two animals even in an expanded shared-feed 
         LIVESTOCK[cow]=prev;
     }
 });
+test('the last free radish can feed either animal, never both, and leaves a ready product collectible',()=>{
+    const hen=animal('hen'),rabbit=animal('angora-rabbit'),food=veg('radish');
+    for(const first of [hen,rabbit]){
+        const other=first===hen?rabbit:hen;
+        const f=village(T,['hen','angora-rabbit']);
+        f.stock=reservedStock(f,T);
+        assert.equal(f.stock[food],3);
+        f.stock[food]++;
+        const request=slot=>({type:'feedAnimal',slot,qty:1,quote:ranchQuote(f,slot,T)});
+        const stale=request(other);
+        act(f,request(first),T);
+        assert.equal(f.stock[food],3);
+        const saved=structuredClone(f);
+        assert.throws(()=>act(f,stale,T),/更新/);
+        assert.throws(()=>act(f,request(other),T),/没有多余的萝卜/);
+        assert.deepEqual(f,saved);
+        const ready=penOf(f,first).readyAt;
+        assert.equal(ready-T,LIVESTOCK[first].time*1000);
+        act(f,{type:'collectAnimal',slot:first,quote:ranchQuote(f,first,ready)},ready);
+        assert.equal(penOf(f,first).stock,1);
+        assert.equal(spareFeed(f,other,ready),0);
+        assert.ok(validTasks(f)&&validRanch(f));
+    }
+});
+
+test('one available plot supports one sequence of actions while long crops occupy the other beds near midnight',()=>{
+    const now=MIDNIGHT-70000;
+    const potato=veg('potato'),wheat=veg('wheat'),radish=veg('radish');
+    for(const mode of ['ripe','empty','blocked'])for(let seed=0;seed<45;seed++){
+        const f=village(now,six);
+        f.seedId=seed;
+        f.coins=f.bags=0;
+        f.stock=reservedStock(f,now);
+        f.seeds.fill(0);
+        f.seeds[wheat]=3;
+        f.plots=f.plots.map((_,i)=>({...cropAt(f,potato,now,i),wet:true,trouble:''}));
+        if(mode==='empty'){f.plots[0]=null;f.seeds[radish]=1;}
+        if(mode==='ripe')f.plots[0]=cropAt(f,potato,now-CROPS[potato].time*1000,0);
+        for(const p of f.ranch.pens)p.readyAt=MIDNIGHT+1;
+        // The hen cannot actually run for 70 s. Its empty pen has no available feed.
+        f.ranch.pens[0].readyAt=0;
+        assert.ok(validRanch(f));
+        act(f,{type:'enterTasks'},now);
+        const tasks=farmTasks(f,now).daily;
+        assert.ok(tasks.every(t=>t.animal===-1&&t.goal===1));
+        if(mode==='blocked')assert.deepEqual(tasks.map(dailyKey).sort(),['login','viewField','viewStorage']);
+        for(const t of tasks)if(t.kind==='viewStorage'||t.kind==='viewField')act(f,{type:t.kind},now);
+        if(mode==='ripe')act(f,{type:'harvest',slot:0},now);
+        if(mode!=='blocked'){
+            act(f,{type:'plant',crop:mode==='empty'?radish:wheat,slot:0},now);
+            act(f,{type:'water',slot:0},now);
+        }
+        const finish=now+30000;
+        if(mode==='empty')act(f,{type:'harvest',slot:0},finish);
+        for(const t of farmTasks(f,finish).daily){
+            assert.equal(t.count,t.goal);
+            act(f,{type:'claimDaily',slot:t.id,crop:dayOf(finish),quote:t.key},finish);
+        }
+        assert.equal(diamonds(f),5);
+        assert.equal(f.coins,0);
+        assert.ok(validTasks(f)&&validRanch(f));
+    }
+});
+
 test('saved target validation rejects unknown actions, forged counts and swapped targets',()=>{
     const pick={kind:'feedAnimal',animal:animal('hen'),crop:-1,goal:1};
     assert.equal(validPick(pick),true);
@@ -145,12 +225,12 @@ test('saved target validation rejects unknown actions, forged counts and swapped
         {...pick,animal:-1,kind:'harvest',crop:CROPS.length},{...pick,animal:-1,kind:'water',goal:3}])
         assert.equal(validPick(invalid),false);
 });
-test('180 actual farm boards can finish and pay exactly 5 gems with no purchases or time skips across midnight',()=>{
-    for(const mode of ['seed','farm','production','23:59'])for(let n=0;n<45;n++){
+test('225 actual farm boards can finish and pay exactly 5 gems with no purchases or time skips across midnight',()=>{
+    for(const mode of ['seed','farm','production','23:59','six'])for(let n=0;n<45;n++){
         const now=(mode==='23:59'?MIDNIGHT-1000:T)+n*DAY;
-        const f=mode==='seed'?makeFarm(now):village(now,mode==='farm'?[]:names);
+        const f=mode==='seed'?makeFarm(now):village(now,mode==='farm'?[]:mode==='six'?six:names);
         f.coins=0;f.bags=0;f.seedId=12345;
-        if(mode==='production')f.ranch.pens.forEach((p,i)=>{
+        if(mode==='production'||mode==='six')f.ranch.pens.forEach((p,i)=>{
             if((n+i)%3===1)p.readyAt=now;
             if((n+i)%3===2)p.readyAt=now+LIVESTOCK[i].time*500;
         });

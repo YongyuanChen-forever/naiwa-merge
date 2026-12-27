@@ -31,12 +31,19 @@ export function resourcesBar(ui:FarmUI,settings:()=>void,ranch:boolean){
     dot(g,163,351,10.8,green);dot(g,163,351,5,cream);
     area('settings',163,351,55,56,settings);
 }
-export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void,picnic=false){
+export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void,picnic=false,back?:{animal:number;go:()=>void;portrait:(x:number,y:number)=>boolean}){
     const {g,box,word,area,change}=ui;
     for(const [x,w,s,id] of [[-136,102,meal,picnic?'picnic':'meals'],[-49,68,'小院','yard']] as const){
         box(x,276,w,40,wood,12);box(x,278,w-3,39,'#DB8B3E',12);
         box(x,280,w-7,32,'#FFE5A6',9);
         const a=x-w/2+20;
+        if(back&&id!=='yard'){
+            const animal=LIVESTOCK[back.animal];
+            if(!back.portrait(a,281))productArt(g,a,281,back.animal,28);
+            word('回'+animal.name+' ›',x+13,280,w-31,15,green);
+            area('return-animal-'+back.animal,x,279,w,56,back.go);
+            continue;
+        }
         if(id!=='yard'){
             dot(g,a,280,12,'#C67743');dot(g,a,281,11,cream);
             dot(g,a,281,8,'#FBD696');dot(g,a-3,282,4,'#D95123');dot(g,a+3,279,4,'#62A536');
@@ -68,7 +75,12 @@ export function levelsCard(ui:FarmUI,close:()=>void){
         const fill=270*xp/need;
         if(fill>1)box(-135+fill/2,y+19,fill,10,'#549B52',5);
         if(!pasture){
-            word('做成长任务、收菜和交单升级',0,y-11,296,16);
+            const upcoming=CROPS.filter(c=>f.level<c.level).sort((a,b)=>a.level-b.level);
+            if(upcoming.length){
+                const next=upcoming[0];
+                cropIcon(g,-88,y-10,next.slot,32);
+                word('种植 '+next.level+' 级 · '+next.name,18,y-10,186,17,green);
+            }else word('做成长任务、收菜和交单升级',0,y-11,296,16);
             word(n<MAX_FIELDS?'第 '+(n+1)+' 块田 · 种植 '+areaLevel(n)+' 级 · '+areaCost(n)+' 金币':'全部 '+n+' 块田已开垦',0,y-49,305,17,wood);
         }else if(!ranchOpen(f)){
             const gate=CROPS.findIndex(c=>c.id===GROWTH_RULES.ranchGate);

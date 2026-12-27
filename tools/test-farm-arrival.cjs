@@ -10,13 +10,17 @@ const root = fs.realpathSync(process.argv[2]);
 const baseline = process.argv.includes('--baseline');
 const uuid = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../assets/naiwa-orchard/milk-valley.jpg.meta'), 'utf8')).uuid;
 const atlas = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../assets/naiwa-orchard/barn-friends.png.meta'), 'utf8')).uuid;
+const resourceId = file => JSON.parse(fs.readFileSync(path.resolve(__dirname,'../assets/naiwa-orchard/'+file+'.meta'),'utf8')).uuid;
+const stockArt=resourceId('hill-harvest.png'),newAnimals=resourceId('bloom-friends.png');
 const origin = 'http://127.0.0.1:8080';
 
 async function measure(browser, scenario) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
         isMobile: true, hasTouch: true, serviceWorkers: 'block' });
     const gate = Promise.withResolvers(), errors = [];
-    let requests = 0, fail = scenario === 'retry', blockAtlas = scenario === 'pasture';
+    const fieldFail=scenario==='harvest',herdFail=['pasture','bloom'].includes(scenario);
+    let requests = 0, failedLoads=0, fail = scenario === 'retry', blockAtlas = herdFail||fieldFail;
+    const target=fieldFail?stockArt:scenario==='bloom'?newAnimals:atlas;
     try {
         const page = await context.newPage();
         page.on('pageerror', error => errors.push(error.message));
@@ -30,10 +34,12 @@ async function measure(browser, scenario) {
                 errors.push('Missing local file ' + url.pathname);
                 return route.fulfill({ status: 404 });
             }
-            if (blockAtlas && path.basename(file).startsWith(atlas) && file.endsWith('.png')) return route.abort('failed');
+            if (blockAtlas && path.basename(file).startsWith(target) && file.endsWith('.png')) {
+                failedLoads++;return route.abort('failed');
+            }
             if (path.basename(file).startsWith(uuid) && file.endsWith('.jpg')) {
                 requests++;
-                if (scenario !== 'warm' && scenario !== 'pasture') await gate.promise;
+                if (scenario !== 'warm' && !herdFail && !fieldFail) await gate.promise;
                 if (fail) return route.abort('failed');
             }
             return route.fulfill({ path: file });
@@ -87,7 +93,19 @@ async function measure(browser, scenario) {
         // Give both builds the same short dwell on the menu for the ordinary entry comparison.
         if (scenario === 'warm') await page.waitForFunction(() => performance.now() - menuTime >= 350);
         await enter();
-        if (scenario === 'pasture') {
+        if (fieldFail) {
+            await page.waitForFunction(()=>!maps.farmWaiting && action()==='点此重试');
+            assert.ok(failedLoads>0);
+            assert.ok(await page.evaluate(()=>maps.current==='home'&&!maps.farm&&!localStorage.getItem('naiwa.garden.local:save')));
+            await capture('retry');
+            blockAtlas=false;await enter();
+            await page.waitForFunction(()=>maps.farm?.scene.ready);
+            assert.equal(await page.evaluate(()=>arrival.incomplete),0);
+            assert.deepEqual(errors,[]);
+            console.log('PASS harvest: blocked harvest atlas, no save, manual retry');
+            return;
+        }
+        if (herdFail) {
             await page.waitForFunction(() => maps.current === 'farm' && maps.farm.scene.ready);
             const read = () => page.evaluate(() => maps.farm.me);
             const before = await read();
@@ -103,7 +121,7 @@ async function measure(browser, scenario) {
             assert.ok(!await page.evaluate(() => maps.farm.buttons.some(b => b.id.startsWith('ranch-pen'))));
             assert.deepEqual(await read(), before);
             assert.deepEqual(errors, []);
-            console.log('PASS pasture: missing atlas, no pen action, manual retry, unchanged save');
+            assert.ok(failedLoads>0);console.log('PASS '+scenario+': missing atlas, no pen action, manual retry, unchanged save');
             return;
         }
         if (scenario === 'warm' && !baseline) {
@@ -169,7 +187,7 @@ async function measure(browser, scenario) {
 async function main() {
     const browser = await require(V2_PLAYWRIGHT).chromium.launch({ executablePath: V2_CHROME, headless: true, args: ['--mute-audio'] });
     try {
-        for (const scenario of baseline ? ['warm', 'slow'] : ['warm', 'slow', 'switch', 'cancel', 'retry', 'pasture']) await measure(browser, scenario);
+        for (const scenario of baseline ? ['warm', 'slow'] : ['warm', 'slow', 'switch', 'cancel', 'retry', 'pasture', 'bloom', 'harvest']) await measure(browser, scenario);
     } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

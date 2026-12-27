@@ -1,3 +1,4 @@
+import {harvestArt} from './FarmGlyphs';
 import {Node, sys, UIOpacity, view} from 'cc';
 import {uiNode,title,fillBox} from '../render/UIPrimitives';
 import {Graphics,Label} from 'cc';
@@ -113,25 +114,25 @@ export class MapHub {
         const landscape=this.farmLandscape;
         if(this.farmWaiting){
             this.farmWaitTime+=dt;
-            if(landscape.loaded)this.open('farm');
-            else if(landscape.failed||this.farmWaitTime>=NAIWA_RELEASE.startupTimeoutSeconds){
+            if(landscape.loaded&&harvestArt.loaded)this.open('farm');
+            else if(harvestArt.failed||landscape.failed||this.farmWaitTime>=NAIWA_RELEASE.startupTimeoutSeconds){
                 this.farmWaiting=false;
                 this.refreshTiles('点此重试');
             }
         }else if(landscape.loaded){
             if(!landscape.ready)landscape.mount(this.garden);
         }else if(!landscape.loading&&!landscape.failed&&(this.warmDelay-=dt)<=0){
-            landscape.preload();
+            landscape.preload();harvestArt.preload();
         }
     }
     private open(id:SceneId){
         if(this.current===id||this.paused)return;
-        if(id==='farm'&&!this.farmLandscape.loaded){
+        if(id==='farm'&&(!this.farmLandscape.loaded||!harvestArt.loaded)){
             if(!this.farmWaiting){
                 this.farmWaiting=true;
                 this.farmWaitTime=0;
                 this.refreshTiles('加载中…');
-                this.farmLandscape.preload();
+                this.farmLandscape.preload();harvestArt.preload();
             }
             return;
         }

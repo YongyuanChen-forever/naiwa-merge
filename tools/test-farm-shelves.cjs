@@ -9,7 +9,17 @@ const { readFileSync } = require('node:fs');
 const { fileURLToPath } = require('node:url');
 
 const source = resolve(__dirname, '../assets/scripts/physics-v2');
-const extended = [
+// Preserve the 1.1.16 six/four fixture and exercise its original 12/8 shelves.
+const fixture=process.env.NAIWA_SHELF_CASE;
+const future=fixture==='future';
+const extended = fixture?(future?[
+    'for (const base of CROP_CONFIG.slice(0,6)) CROP_CONFIG.push({...base,slot:CROP_CONFIG.length,',
+    '  id:"future-"+base.id,name:"新"+base.name,level:9,starter:0});',
+    'for (const base of ANIMAL_CONFIG.slice(0,3)) ANIMAL_CONFIG.push({...base,slot:ANIMAL_CONFIG.length,',
+    '  id:"future-"+base.id,name:"新"+base.name,zone:2,feedId:"future-"+base.feedId,',
+    '  productId:"future-"+base.productId,level:9});',
+].join('\n'):''):[
+    'CROP_CONFIG.splice(6);ANIMAL_CONFIG.splice(4);',
     'for (const base of CROP_CONFIG.slice()) CROP_CONFIG.push({...base,slot:CROP_CONFIG.length,',
     '   id:"new-"+base.id,name:"新"+base.name,level:9,starter:0});',
     'for (const base of ANIMAL_CONFIG.slice()) ANIMAL_CONFIG.push({...base,slot:ANIMAL_CONFIG.length,',
@@ -90,6 +100,49 @@ function scene() {
     return {ui,ranch,me,draw,press,rectangles,labels};
 }
 
+if(fixture){
+    test('real crops and livestock, grouped browsing '+fixture,()=>{
+        const {ui,me,draw,press,rectangles,ranch}=scene();
+        assert.deepEqual([CROPS.length,LIVESTOCK.length,pastures.length],future?[14,9,3]:[8,6,2]);
+        const before=structuredClone(me),market=new FarmMarket(),stock=new FarmPanels();
+        const last=CROPS.length-1, shelf=Math.floor(last/6);
+        const shop=()=>draw(()=>market.shop(ui));
+        shop();
+        for(let i=1;i<=shelf;i++){press('market-page-'+i);shop();}
+        const [a,b]=[last-1,last].map(i=>rectangles.get('market-crop-'+i));
+        assert.equal(a.x,-b.x);
+        assert.ok(a.w>100&&b.h>120);
+        press('market-crop-'+last);draw(()=>market.drawer(ui));press('market-cancel');
+        market.pick(1,last);draw(()=>market.drawer(ui));press('seed-pick-'+last);
+        assert.deepEqual(ui.selected,{crop:last,slot:1});
+        const browse=()=>draw(()=>stock.stock(ui));
+        browse();
+        for(let i=0;i<shelf;i++){press('stock-next');browse();}
+        press('stock-crop-'+last);draw(()=>stock.drawer(ui));press('panel-cancel');
+        browse();press('stock-next-region');browse();
+        for(const i of [4,5]){press('stock-products-'+i);assert.equal(ui.target,i);}
+        for(let i=0;i<pastures.length;i++){
+            draw(()=>ranch.draw(ui));
+            for(const slot of pastures[i].slots)assert.ok(rectangles.has('ranch-action-'+slot));
+            press('pasture-page-'+((i+1)%pastures.length));
+        }
+        const herd=LIVESTOCK.length-1;
+        ranch.focus(herd);draw(()=>market.shop(ui,ranch));press('market-animal-'+herd);
+        assert.equal(ui.target,herd);
+        const view={herd:true,animal:0},tasks=()=>draw(()=>taskBoard(ui,()=>{},()=>{},view));
+        tasks();
+        for(let i=0;i<Math.floor(herd/3);i++){press('task-next-group');tasks();}
+        press('task-animal-'+herd);assert.equal(view.animal,herd);
+        press('task-next-group');assert.equal(view.animal,0);
+        assert.deepEqual(me,before);
+    });
+}else{
+for(const fixture of ['current','future'])test('independent '+fixture+' shelf fixture',()=>{
+    const env={...process.env,NAIWA_SHELF_CASE:fixture};
+    delete env.NODE_TEST_CONTEXT;
+    const r=require('node:child_process').spawnSync(process.execPath,[__filename],{env,encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr+r.stdout);
+});
 test('seed shop and planting drawer keep six full-size packets per page',()=>{
     const {ui,me,draw,press,rectangles}=scene(), market=new FarmMarket();
     const shop=()=>draw(()=>market.shop(ui));
@@ -177,3 +230,4 @@ test('locked ranch preview offers a planting shortcut, never a purchase or feedi
     assert.ok(Math.abs(trigger.y-confirm.y)>(trigger.h+confirm.h)/2);
     press('ranch-cancel');assert.equal(me.ranch,undefined);
 });
+}

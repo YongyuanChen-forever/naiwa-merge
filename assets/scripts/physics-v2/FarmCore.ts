@@ -233,7 +233,8 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
         requireRule(f.coins>=spec.cost,'金币不足，去仓库出售收成');
         if(i>=r.pens.length){
             r.version=2;
-            while(r.pens.length<LIVESTOCK.length)r.pens.push(emptyPen());
+            // The original valley always has four v2 slots. Later zones grow on adoption only.
+            while(r.pens.length<Math.max(ORIGINAL_PENS.length,i+1))r.pens.push(emptyPen());
         }
         f.coins-=spec.cost;r.pens[i].owned=true;
         msg=spec.name+'到家了，金币 -'+spec.cost;

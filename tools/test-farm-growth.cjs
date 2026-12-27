@@ -11,7 +11,7 @@ registerHooks({ resolve(id, context, next) {
 } });
 const {
     act, CROPS, LIVESTOCK, makeFarm, dayOf, farmTasks, husbandry, ranchOpen, ranchQuote,
-    penOf, reservedStock, reservedProduct, spareFeed, availableUnlocks, dailyMenu,
+    penOf, reservedStock, reservedProduct, spareFeed, availableUnlocks, dailyMenu, saleQuote, yieldOf,
 } = require('../assets/scripts/physics-v2/FarmCore.ts');
 const { FarmBook, validFarm } = require('../assets/scripts/physics-v2/FarmBook.ts');
 
@@ -70,11 +70,11 @@ function oldTasks(id = 8, count = 3, gathered = 0) {
 function oldRanch(owners, collected, ready = [], stock = []) {
     const f = makeFarm(T);
     delete f.seedId;
-    f.level = 5;
+    f.level = Math.max(5, ...owners.map(i => LIVESTOCK[i].level));
     f.coins = 900;
     f.stock.fill(40);
     const starter = owners.every(i => i < 2);
-    const pens = LIVESTOCK.slice(0, starter ? 2 : 4).map((a, i) =>
+    const pens = LIVESTOCK.slice(0, starter ? 2 : Math.max(4, 1 + Math.max(...owners))).map((a, i) =>
         ({ owned: owners.includes(i), readyAt: ready[i] || 0, stock: stock[i] || 0 }));
     f.ranch = { version: starter ? 1 : 2, pens, at: T,
         revision: owners.length + 2 * Math.max(collected || 0, stock.reduce((s, n) => s + n, 0)) + ready.filter(Boolean).length };
@@ -219,6 +219,135 @@ test('day one, single hen: level 2 after 2 cycles, level 3 after 6, crops advanc
     assert.equal(f.plots[0].crop, next.crop);
 });
 
+test('a first tour plus one hen unlocks both hill animals without bonus feed, daily rewards or edited XP', () => {
+    const f = makeFarm(T), at = tour(f, 12);
+    play(f, at, mainClaim(f, at));
+    assert.equal(at - T, 322 * minute);
+    assert.deepEqual([f.level, f.xp, f.coins, f.stock[0]], [7, 105, 202, 10]);
+    assert.deepEqual(f.tasks.tour.route, CROPS.map(c => c.id));
+    assert.deepEqual([f.seeds.slice(6),f.stock.slice(6)], [[0,0],[0,0]]);
+    play(f, at, ranch(f, at, 'adopt'));
+    // Three leftover seeds plus one paid radish fit beside any long growing crop.
+    play(f, at, { type: 'buy', crop: 0, qty: 1, cost: 3 });
+    for (let slot = 0; slot < 4; slot++) play(f, at, { type: 'plant', crop: 0, slot });
+    const ranks = [], unlocked = id => availableUnlocks(f).some(u => u.id === id);
+    let now = at;
+    for (let cycle = 1; cycle <= 19; cycle++) {
+        const old = husbandry(f).level;
+        for (const kind of ['feedAnimal', 'collectAnimal']) {
+            if (kind === 'collectAnimal') now = penOf(f, 0).readyAt;
+            play(f, now, ranch(f, now, kind));
+            const task = herd(f, now, 0, kind);
+            if (task.count === task.goal) play(f, now, claim('claimHerd', task, now));
+        }
+        if (cycle === 1) play(f, now, { type: 'reap' });
+        if (old !== husbandry(f).level) ranks.push([cycle, husbandry(f).level]);
+        assert.equal(unlocked('angora-rabbit'), cycle >= 11);
+        assert.equal(unlocked('goat'), cycle >= 19);
+        assert.equal(f.stock[0] >= reservedStock(f, now)[0], true);
+    }
+    assert.deepEqual(ranks, [[2,2],[6,3],[11,4],[19,5]]);
+    assert.equal(now - at, 19 * minute);
+    assert.deepEqual([f.ranch.collected, f.tasks.bonusXp, f.tasks.dailyXp], [19,10,0]);
+    assert.deepEqual(husbandry(f), { level: 5, xp: 0, need: 22 });
+    assert.equal(f.ranch.pens.length, 2);
+    deny(f, now, ranch(f, now, 'adopt', 5), /金币不足/);
+    play(f, now, { type:'sellExtra', quote:saleQuote(f, now) });
+    assert.equal(f.stock[0], 3);
+    play(f, now, ranch(f, now, 'adopt', 5));
+    assert.deepEqual(f.ranch.pens.map(p => p.owned), [true,false,false,false,false,true]);
+    play(f, now, ranch(f, now, 'adopt', 4));
+    assert.ok(f.coins >= CROPS[6].cost + CROPS[7].cost);
+    assert.deepEqual(f.ranch.pens.map(p => p.owned), [true,false,false,false,true,true]);
+    assert.deepEqual([f.tasks.gems, f.tasks.dailyXp], [0,0]);
+});
+
+test('all eight seed purchases and six actual feed/collect/sell cycles match the documented margins', () => {
+    const cropRows = CROPS.map(c => {
+        const f = makeFarm(T);
+        f.seeds.fill(0);
+        f.level = 7; f.coins = c.cost;
+        const slot = (3 - c.slot % 3) % 3;
+        play(f,T,{type:'buyPlant',slot,crop:c.slot,cost:c.cost});
+        const ready = f.plots[slot].end;
+        assert.equal(ready,T+c.time*1000);
+        assert.equal(f.coins,0);
+        play(f,ready,{type:'harvest',slot});
+        assert.equal(f.stock[c.slot],4);
+        play(f,ready,{type:'sell',crop:c.slot,slot:dayOf(ready),quote:saleQuote(f,ready)});
+        const net = f.coins-c.cost;
+        return [c.id,c.cost,c.sell,f.xp,c.growthCoins,c.growthXp,net,Math.round(net*3600/c.time*100)/100];
+    });
+    assert.deepEqual(cropRows,[
+        ['radish',3,2,4,4,6,5,600],['tomato',6,4,7,7,8,10,400],['corn',11,7,10,10,10,17,204],
+        ['strawberry',19,12,16,13,12,29,116],['pumpkin',32,20,28,16,14,48,48],
+        ['watermelon',48,32,48,19,16,80,20],['wheat',23,14,18,14,13,33,99],['potato',29,18,25,15,14,43,57.33],
+    ]);
+    const penRows = LIVESTOCK.map(a => {
+        const i = a.slot, f = oldRanch(i ? [0,i] : [0],24);
+        f.stock = reservedStock(f,T);
+        const held = f.stock[a.feed], gold = f.coins;
+        f.stock[a.feed]++;
+        assert.equal(spareFeed(f,i,T),1);
+        play(f,T,ranch(f,T,'feedAnimal',i));
+        assert.equal(f.stock[a.feed],held);
+        const ready = penOf(f,i).readyAt;
+        assert.equal(ready,T+a.time*1000);
+        play(f,ready,ranch(f,ready,'collectAnimal',i));
+        play(f,ready,{...ranch(f,ready,'sellProduct',i),cost:a.sell,qty:1});
+        assert.equal(penOf(f,i).stock,0);
+        const net = f.coins-gold-CROPS[a.feed].sell;
+        return [a.id,a.productId,a.cost,net,net*3600/a.time,Math.ceil(a.cost/net)];
+    });
+    assert.deepEqual(penRows,[
+        ['hen','egg',18,5,300,4],['cow','milk',65,11,220,6],['duck','duck-egg',95,8,240,12],
+        ['sheep','wool',160,20,240,8],['angora-rabbit','rabbit-fiber',225,25,187.5,9],
+        ['goat','goat-milk',340,34,170,10],
+    ]);
+});
+
+test('hill rank gates grant purchase eligibility without gifting seeds or animals', () => {
+    for (const [slot, level, required] of [[4, 5, 15], [5, 6, 24]]) {
+        const spec = LIVESTOCK[slot];
+        const lower = oldRanch([0], required);
+        lower.level = level - 1;
+        deny(lower, T, ranch(lower, T, 'adopt', slot), /种植/);
+        const young = oldRanch([0], required - 1);
+        young.level = level;
+        deny(young, T, ranch(young, T, 'adopt', slot), /畜牧/);
+        const ready = oldRanch([0], required);
+        ready.level = level;
+        const before = copy(ready);
+        assert.equal(availableUnlocks(ready).some(u => u.id === spec.id), true);
+        assert.deepEqual(penOf(ready, slot), {owned:false,stock:0,readyAt:0});
+        assert.deepEqual(ready, before);
+        ready.coins = spec.cost - 1;
+        deny(ready, T, ranch(ready, T, 'adopt', slot), /金币不足/);
+        ready.coins++;
+        play(ready, T, ranch(ready, T, 'adopt', slot));
+        assert.equal(ready.coins, 0);
+        assert.equal(ready.ranch.pens.length, slot + 1);
+        assert.equal(validFarm({ ...ready, level: level - 1 }), false);
+        const broken = copy(ready);
+        broken.ranch.collected--;
+        assert.equal(validFarm(broken), false);
+    }
+    for (const slot of [6,7]) {
+        const f = makeFarm(T), c = CROPS[slot];
+        const request = { type:'buy', crop:slot, qty:1, cost:c.cost };
+        f.level = c.level - 1;
+        deny(f, T, request, /解锁/);
+        f.level++;
+        assert.equal(availableUnlocks(f).some(u => u.id === c.id), true);
+        assert.deepEqual([f.seeds[slot], f.stock[slot]], [0,0]);
+        f.coins = c.cost - 1;
+        deny(f, T, request, /金币不足/);
+        f.coins++;
+        play(f, T, request);
+        assert.deepEqual([f.coins, f.seeds[slot], f.stock[slot]], [0,1,0]);
+    }
+});
+
 for (const [collected, level] of [[3, 2], [8, 3]]) {
     test('no tasks: a level ' + level + ' herd keeps stock, clocks and production count', () => {
         const old = oldRanch([0, 1, 2, ...(level === 3 ? [3] : [])], collected,
@@ -272,7 +401,11 @@ test('buying the cow first supports independent 3-minute milk and uninterrupted 
 
 for (const a of LIVESTOCK) {
     test(a.id + ': retain all unclaimed milestones, then pay each feed and collection only once', () => {
-        const slot = a.slot, f = oldRanch([0, 1, 2, 3], 8);
+        const slot = a.slot, f = oldRanch([0, 1, 2, 3], Math.max(8, a.herd ** 2 - 1));
+        if (slot >= 4) {
+            f.level = a.level;
+            play(f, T, ranch(f, T, 'adopt', slot));
+        }
         const other = makeFarm(T);
         let at = T;
         deny(f, at, ranch(f, at, 'feedAnimal', slot), /帮忙/, other);
@@ -510,6 +643,118 @@ for (const fault of ['reject', 'uncertain']) {
     });
 }
 
+for (const fault of ['reject','uncertain']) {
+    test('four active pens → goat first → wheat → milk → reward → reboot → next day after ' + fault, () => {
+        const old = oldRanch([0,1,2,3],24,[1,3,2,5].map(n => T+n*minute),[1,2,3,4]);
+        old.level = 6;
+        old.seeds.length = old.stock.length = 6;
+        assert.equal(spareFeed(old,5,T),0);
+        const p = store(old), original = p.raw;
+        let now = T, book = new FarmBook(p, now);
+        const f = () => book.data.self;
+        const state = () => farmTasks(f(), now);
+        const reenter = () => {
+            const raw = p.raw, before = copy(f());
+            book = new FarmBook(p,now);
+            assert.equal(book.issue,undefined);
+            assert.equal(p.raw,raw);
+            assert.deepEqual(f(),before);
+        };
+        const save = (action, interrupted = false) => {
+            const before = p.raw, from = JSON.parse(before).revision;
+            if (interrupted) p.fault = fault;
+            const message = book.play(action,now);
+            if (interrupted) {
+                assert.equal(book.issue,'save-failed');
+                if (fault==='reject') assert.equal(p.raw,before);
+                else assert.deepEqual(JSON.parse(p.raw).data.self,f());
+                assert.match(book.play(action,now),/恢复存档/);
+                p.fault = '';
+                book.retry();
+            }
+            assert.equal(book.issue,undefined,message);
+            assert.equal(JSON.parse(p.raw).revision,from+1,message);
+            assert.deepEqual(JSON.parse(p.raw).data.self,f());
+            if (interrupted) {
+                const once = p.raw;
+                assert.match(book.play(action,now),/更新|已领取/);
+                assert.equal(p.raw,once);
+            }
+        };
+        const goat = type => ranch(f(), now, type, 5);
+        const firstDaily = state().daily.map(d => d.key);
+        assert.equal(p.raw, original);
+        assert.deepEqual(f().ranch, old.ranch);
+        save(goat('adopt'),true);
+        assert.deepEqual(f().ranch.pens.slice(0,4), old.ranch.pens);
+        assert.deepEqual(penOf(f(),4), {owned:false,readyAt:0,stock:0});
+        assert.deepEqual([f().coins,f().seeds[6],f().stock[6]], [560,0,0]);
+        const adopted = p.raw;
+        assert.match(book.play(goat('feedAnimal'),now),/没有多余的小麦/);
+        assert.equal(p.raw,adopted);
+        save({type:'buy',crop:6,qty:1,cost:23});
+        assert.equal(f().plots.every(p=>!p),true);
+        save({type:'plant',crop:6,slot:0});
+        assert.equal(f().plots[0].end,T+20*minute);
+        const qty = yieldOf(f().plots[0]);
+        assert.equal(qty,4);
+        now += 20 * minute;
+        save({type:'harvest',slot:0});
+        assert.equal(spareFeed(f(),5,now),qty);
+        save(goat('feedAnimal'),true);
+        assert.deepEqual([f().stock[6],penOf(f(),5).readyAt],[qty-1,T+32*minute]);
+        now += 12 * minute - 1;
+        reenter();
+        const waiting = p.raw;
+        assert.match(book.play(goat('collectAnimal'),now),/还没有/);
+        assert.equal(p.raw,waiting);
+        now++;
+        save(goat('collectAnimal'),true);
+        assert.deepEqual([penOf(f(),5).stock,f().ranch.collected,husbandry(f()).xp],[1,25,2]);
+        for (const kind of ['feedAnimal','collectAnimal'])
+            save(claim('claimHerd',herd(f(),now,5,kind),now),true);
+        assert.deepEqual([f().coins,husbandry(f()).xp,f().tasks.bonusXp],[547,4,2]);
+        save({...goat('sellProduct'),qty:1,cost:48},true);
+        assert.deepEqual([f().coins,penOf(f(),5).stock],[595,0]);
+        save(ranch(f(),now,'adopt',4),true);
+        assert.equal(f().coins,370);
+        assert.deepEqual(f().ranch.pens.slice(0,4), old.ranch.pens);
+        assert.deepEqual(state().daily.map(d=>d.key),firstDaily);
+        reenter();
+        const stale = claim('claimDaily',state().daily[0],now);
+        now = nextDay;
+        save(enter);
+        const next = p.raw;
+        assert.equal(f().tasks.day,dayOf(nextDay));
+        assert.match(book.play(stale,now),/日期/);
+        assert.equal(p.raw,next);
+        assert.equal(state().daily.reduce((sum,t)=>sum+t.gems,0),5);
+        assert.deepEqual(f().ranch.pens.slice(0,4), old.ranch.pens);
+        reenter();
+    });
+}
+
+test('only tomorrow can target a newly adopted goat, including adoption as the first action of today', () => {
+    const f = oldRanch([0],24);
+    f.stock.fill(0);
+    f.stock[6] = 1;
+    f.level = 6;
+    const prior = farmTasks(f,T).daily;
+    play(f,T,ranch(f,T,'adopt',5));
+    assert.deepEqual(farmTasks(f,T).daily,prior);
+    assert.ok(prior.every(d=>d.animal<0));
+    const at = nextDay - minute;
+    play(f,at,ranch(f,at,'feedAnimal',5));
+    const next = farmTasks(f,nextDay).daily.find(t=>t.animal===5);
+    assert.equal(next.kind,'collectAnimal');
+    const ready = at + 12 * minute;
+    play(f,ready,ranch(f,ready,'collectAnimal',5));
+    play(f,ready,claim('claimDaily',next,ready));
+    assert.equal(f.tasks.dailyXp,1);
+    assert.equal(husbandry(f).xp,3);
+    deny(f,ready,claim('claimDaily',next,ready),/已领取/);
+});
+
 test('two readers cannot both claim a collection milestone', () => {
     const f = oldRanch([0], 0, [T]);
     play(f, T, ranch(f, T, 'collectAnimal'));
@@ -553,7 +798,8 @@ for (const spec of LIVESTOCK) {
         for (const kind of ['feedAnimal', 'collectAnimal']) {
             const pending = [];
             if (kind === 'collectAnimal') pending[slot] = T + 1000;
-            const f = oldRanch(owners, 8, pending);
+            const collected = Math.max(8, spec.herd ** 2 - 1);
+            const f = oldRanch(owners, collected, pending);
             f.stock.fill(0);
             const food = spec.feed;
             const stock = reservedStock(f, T)[food] + Number(kind === 'feedAnimal');
@@ -574,7 +820,7 @@ for (const spec of LIVESTOCK) {
             deny(f, at, req, /领取/);
             assert.equal(f.tasks.bonusXp, 1);
             assert.equal(f.tasks.gems, objective.gems);
-            assert.equal(f.ranch.collected, 8 + Number(kind === 'collectAnimal'));
+            assert.equal(f.ranch.collected, collected + Number(kind === 'collectAnimal'));
         }
     });
 }
