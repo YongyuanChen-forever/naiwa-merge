@@ -616,6 +616,141 @@ async function trialOnly({ page, hit, read }) {
     assert.deepEqual(await read(), before);
 }
 
+async function riverChoice({ page, hit, read }) {
+    const before = await read();
+    await hit('sign-meals');
+    const rows = () => page.evaluate(() => farm().labels.filter(l => l.node.activeInHierarchy).map(l => l.string));
+    assert.ok((await rows()).some(text => /^草莓 .*后熟$/.test(text)));
+    assert.equal((await rows()).filter(text => text === '可去收获').length, 1);
+    await page.evaluate(() => advance(65000));
+    await page.waitForFunction(() => farm().labels.filter(l => l.node.activeInHierarchy && l.string === '可去收获').length === 2);
+    assert.deepEqual(await read(), before);
+}
+
+async function riverMeal({ page, button, hit, go, drag, hold, release, read, camera }) {
+    const ids = () => page.evaluate(() => farm().buttons.map(b => b.id));
+    const target = () => page.evaluate(() => [farm().page, farm().slot, farm().follow]);
+    await hit('sign-meals');
+    await hit('meals-take-1');
+    const accepted = await read();
+    assert.equal(accepted.yard.pick, 1);
+    const row = await button('meal-item-3');
+    await drag(row, [row[0] + 40, row[1]]);
+    assert.equal((await target())[0], 'meals');
+    await hit('meal-item-3');
+    assert.deepEqual(await target(), ['land', 2, null]);
+    assert.ok(!(await ids()).includes('batch-sow'));
+    assert.deepEqual(await read(), accepted);
+    await hit('sign-meals');
+    await hit('meals-grow');
+    assert.deepEqual(await target(), ['land', 1, null]);
+    assert.deepEqual(await read(), accepted);
+    await go(1);
+    assert.equal((await read()).stock[0], 4);
+    await hit('sign-meals');
+    const harvested = await read();
+    await hold(await button('meals-grow'));
+    await page.evaluate(() => advance(39500));
+    await release();
+    assert.deepEqual(await target(), ['land', 2, null]);
+    assert.deepEqual(await read(), harvested, 'crossing ripeness on release must not collect');
+    await go(2);
+    await hit('sign-meals');
+    const give = await button('meals-serve');
+    const ready = await read();
+    await hold(give);
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await release();
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    assert.deepEqual(await read(), ready);
+    await drag(give); await drag(give);
+    const done = await read();
+    assert.equal(done.yard.made, 1);
+    assert.equal(done.coins, accepted.coins + 96);
+    assert.equal(done.stock[0], 2);
+    assert.equal(done.stock[3], 1);
+    assert.equal((await camera())[2], 1.3);
+    assert.ok(!(await ids()).includes('meals-serve'));
+    const table = () => page.evaluate(() => {
+        const scene = farm().album.small;
+        return [scene.plate.node.activeInHierarchy, scene.served, scene.toast >= 0];
+    });
+    await hit('meal-toast');
+    await page.waitForFunction(() => farm().album.small.hearts.some(h => h.activeInHierarchy));
+    assert.deepEqual(await table(), [true, 3, true]);
+    await hit('dinner-table');
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    assert.deepEqual(await table(), [true, 3, false]);
+    await hit('meals-land');
+    assert.deepEqual(await camera(), [0, 0, 1]);
+    await hit('sign-meals');
+    await hit('meals-yard');
+    assert.equal((await target())[0], 'yard');
+    await hit('yard-back');
+    // The yard back arrow and the daily sign share a screen position.
+    await page.evaluate(() => advance(500));
+    await hit('sign-meals');
+    assert.deepEqual((await read()).stock, done.stock);
+    assert.equal((await target())[0], 'meals');
+    await page.evaluate(() => advance(4 * 3600 * 1000));
+    await page.waitForFunction(() => farm().buttons.some(b => b.id === 'meals-take-0'));
+    assert.deepEqual(await camera(), [0, 0, 1]);
+    assert.equal((await read()).coins, done.coins);
+    assert.equal((await read()).yard.made, 1);
+    assert.deepEqual((await read()).stock, done.stock);
+    assert.ok(!(await ids()).includes('dinner-table'));
+}
+
+async function riverPicnic({ page, hit, go, read }) {
+    const initial = await read();
+    await hit('tab4');
+    await hit('diary-picnic');
+    await hit('picnic-item-0');
+    assert.equal(await page.evaluate(() => farm().slot), 5);
+    assert.deepEqual(await read(), initial);
+    await hit('sign-picnic');
+    await hit('picnic-plant-0');
+    await hit('lens-zoom');
+    await hit('lens-reset');
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
+    await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
+    assert.ok(await page.evaluate(() => farm().buttons.some(b => b.id === 'sign-picnic')));
+    await go(5);
+    const stock = await read();
+    assert.equal(stock.stock[0], 4);
+    await hit('sign-picnic');
+    assert.ok(await page.evaluate(() => farm().buttons.some(b => b.id === 'picnic-0')));
+    assert.deepEqual(await read(), stock, 'return never delivers automatically');
+    await hit('tab0');
+    await hit('sign-meals');
+}
+
+async function riverNoSeeds({ page, hit, read, go }) {
+    await hit('sign-meals');
+    await hit('meals-take-0');
+    const before = await read();
+    await hit('meals-grow');
+    assert.deepEqual(await page.evaluate(() => [farm().follow, farm().seed]), ['plant', 0]);
+    assert.ok(await page.evaluate(() => !farm().buttons.some(b => b.id === 'batch-sow')));
+    assert.deepEqual(await read(), before, 'showing a missing crop is free');
+    await go(0);
+    await hit('market-cancel');
+    assert.deepEqual(await read(), before, 'no automatic purchase even with zero seeds');
+}
+
+async function riverFull({ page, hit, read, drag }) {
+    await hit('sign-meals');
+    await hit('meals-take-0');
+    const before = await read();
+    await hit('meals-grow');
+    assert.deepEqual(await page.evaluate(() => [farm().slot, farm().follow]), [15, null]);
+    await drag([0, 137]);
+    await hit('host-guide');
+    assert.deepEqual(await page.evaluate(() => [farm().slot, farm().follow]), [15, null]);
+    assert.deepEqual(await read(), before);
+}
+
 async function main() {
     assert(process.argv[2] && process.env.V2_PLAYWRIGHT && process.env.V2_CHROME,
         'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-touch.cjs <Cocos Web directory>');
@@ -628,6 +763,16 @@ async function main() {
     try {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
         const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
+        const item = (crop, ms) => ({ ...sprout(), crop, start: epoch - 70000, end: epoch + ms });
+        await exercise(browser, origin, 320, 568, save(9, { ...picnic,
+            plots: [item(3, 60000), item(0, -1000), ...Array(7).fill(null)] }), riverChoice);
+        await exercise(browser, origin, 390, 844, save(9, { ...picnic,
+            plots: [item(3, 65000), item(0, -1000), item(3, 38000), ...Array(6).fill(null)] }), riverMeal);
+        await exercise(browser, origin, 320, 568, save(6, {
+            plots: [...Array(5).fill(null), item(0, -1000)] }), riverPicnic);
+        await exercise(browser, origin, 430, 932, save(6, { seeds: Array(6).fill(0) }), riverNoSeeds);
+        await exercise(browser, origin, 320, 568, save(16, { level: 11,
+            plots: Array.from({ length: 16 }, (_, i) => item(1, i === 15 ? -1000 : 40000)) }), riverFull);
         await exercise(browser, origin, 390, 844, save(9, { ...picnic, dogUntil: epoch + 60000 }), cottageLife);
         await exercise(browser, origin, 390, 844, save(9, picnic), livingYard);
         await exercise(browser, origin, 320, 568, save(16, { ...picnic, level: 11, coins: 1 }), trialOnly);

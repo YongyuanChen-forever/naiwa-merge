@@ -1,8 +1,9 @@
 import type {Graphics} from 'cc';
 import {paint} from '../render/UIPrimitives';
 import {dot,oval,produce} from './FarmArt';
-import {CROPS,dailyMenu,dayOf,extraValue,order,PICNIC,reservedStock,saleQuote,sharedPicnic,yardOf} from './FarmCore';
+import {CROPS,type Meal,dailyMenu,dayOf,extraValue,order,PICNIC,reservedStock,saleQuote,sharedPicnic,yardOf} from './FarmCore';
 import {dish} from './FarmDishes';
+import {ingredientButton,kitchenPlan} from './FarmIngredients';
 import {toolArt} from './FarmTools';
 import type {FarmUI} from './FarmUI';
 
@@ -238,8 +239,40 @@ export class FarmPanels {
         else this.confirmSale(ui,s);
     }
 
+    private supper(ui:FarmUI,meal:Meal,cooked:number){
+        const {g,word,box,button}=ui;
+        // The upper half is the live river bank. The kitchen receipt sits
+        // below the blanket, leaving the guests and both decorations clear.
+        for(const d of [-1,1]){
+            polygon(g,'#893717',d*85,289,d*161,282,d*147,260,d*160,234,d*90,239);
+            polygon(g,'#DE6038',d*85,286,d*154,278,d*141,260,d*153,238,d*90,242);
+            polygon(g,'#FFD77A',d*115,260,d*122,268,d*130,260,d*122,252);
+        }
+        box(0,269,214,64,wood,19);box(0,273,211,62,gold,19);box(0,273,203,54,green,16);
+        word('河畔开饭啦',0,273,180,26,milk);
+        ui.area('dinner-table',0,118,204,163,ui.cheer);
+        button('和伙伴打招呼',0,0,172,ui.cheer,milk,44,16,'','meal-toast');
+        box(0,-164,355,243,wood,24);box(0,-159,354,242,'#E6A14F',24);
+        box(0,-155,346,237,milk,21);
+        for(const d of [-1,1])peg(g,d*151,-57);
+        oval(g,-103,-102,51,35,'#EBC687');oval(g,-103,-98,51,35,'#FFE3AB');
+        dish(g,-103,-92,meal.id,1.24);
+        word(meal.name+'已上桌',49,-78,198,21);
+        toolArt(g,'coin',-29,-114,24);
+        word('已得 '+meal.price+' 金币 · '+meal.xp+' 经验',66,-114,178,16,brown);
+        for(let x=-141;x<=145;x+=17)box(x,-145,10,2,'#E7CDA0',1);
+        const progress=cooked<3?'再做一道解锁'+(cooked===1?'花架':'路灯'):'明天 0 点换新菜';
+        word('累计 '+cooked+' 道  ·  '+progress,0,-172,309,16,green);
+        button('回田地',-99,-230,112,()=>ui.change('land'),'#F8E6C3',54,18,'','meals-land');
+        button('去布置小院',62,-230,185,()=>ui.change('yard'),green,54,18,'','meals-yard');
+    }
+
     meals(ui:FarmUI){
         const {g,me:f,now}=ui,menu=dailyMenu(f,now),yard=yardOf(f),cooked=(f.picnic??0)+yard.made;
+        if(menu.done&&!menu.blocked){
+            this.supper(ui,menu.choices[menu.pick],cooked);
+            return;
+        }
         // A freestanding slate with a ledge, two wooden legs and little brass fasteners.
         for(const x of [-145,145]){
             ui.box(x,-224,28,113,wood,6);
@@ -279,7 +312,16 @@ export class FarmPanels {
                 oval(g,-98,y+17,59,52,i?'#E78752':'#97CC84');
                 oval(g,-98,y+17,54,47,milk);
                 dish(g,-98,y+16,m.id,1.32);
-                ui.word('种植最长 '+clock(Math.max(...m.needs.map(n=>CROPS[n.i].time))),-96,y-51,131,14,milk,false);
+                const {next,waiting,plant,unsown}=kitchenPlan(f,m,now);
+                let summary=next?'可去收获':'食材已齐';
+                if(plant){
+                    const crop=CROPS[plant.i];
+                    summary=plant.step==='space'?'请先腾出空地':
+                        '待种'+(unsown>1?unsown+'种':crop.name)+' · '+clock(crop.time);
+                }else if(waiting){
+                    summary=CROPS[waiting.i].name+' '+clock((waiting.end-now)/1000)+'后熟';
+                }
+                ui.word(summary,-96,y-51,135,15,next?milk:sun);
                 ui.word((i?'备餐':'快单')+' · '+m.name,62,y+51,185,20,milk);
                 ui.word(m.needs.map(n=>CROPS[n.i].name+' ×'+n.qty).join('  '),62,y+21,187,16,milk,false);
                 ui.word(m.price+' 金币 · '+m.xp+' 经验',62,y-7,187,16,sun);
@@ -287,34 +329,27 @@ export class FarmPanels {
             });
             for(let x=-148;x<=145;x+=18)ui.box(x,-11,9,2,'#72A486',1);
         }else{
-            const meal=menu.choices[menu.pick],missing=meal.needs.filter(n=>f.stock[n.i]<n.qty);
-            const first=(i:number)=>Math.min(...f.plots.map(p=>p?.crop===i?p.end:Infinity));
-            const show=missing.find(n=>first(n.i)<=now)??missing.find(n=>!isFinite(first(n.i)))??missing[0];
-            const state=menu.done?'已交餐':show?'备餐中':'可交餐';
-            ui.word(state+'  ·  '+meal.name,0,189,310,23,milk);
-            if(menu.done){
-                ui.face(0,-109,101,1.27);ui.face(1,108,102,1.39);
-                oval(g,0,99,75,57,milk);dish(g,0,96,meal.id,1.75);
-                ui.word('已获得 '+meal.price+' 金币  ·  '+meal.xp+' 经验',0,8,307,19,sun);
-                ui.word('开饭啦，明天 0 点再来看看！',0,-39,310,18,milk);
-                ui.word('累计做菜 '+cooked+' 道 · 小院装饰 '+Math.min(3,cooked)+'/3',0,-79,310,16,milk,false);
-                ui.button('去布置小院',0,-143,228,goYard,gold,54,18,'','meals-yard');
-                return;
-            }
+            const meal=menu.choices[menu.pick],{rows,next}=kitchenPlan(f,meal,now);
+            ui.word((next?'备餐中':'可交餐')+'  ·  '+meal.name,0,189,310,23,milk);
             dish(g,-89,105,meal.id,1.55);
             ui.word('交餐得 '+meal.price+' 金币',66,126,181,18,sun);
             ui.word('经验 +'+meal.xp,66,93,173,17,milk);
-            meal.needs.forEach(({i,qty},k)=>{
-                const y=(meal.needs.length>1?32:7)-k*49,have=f.stock[i],end=first(i);
-                const status=have>=qty?'已备齐':end<=now?'可收获':isFinite(end)?clock((end-now)/1000)+'后熟':'还缺 '+(qty-have)+' 个';
-                dot(g,-126,y,20,milk);produce(g,-126,y,i,.77);
+            rows.forEach(({i,qty,have,step,end},k)=>{
+                const y=(rows.length>1?35:7)-k*57,done=step==='stored';
+                const status=done?'已备齐':step==='gather'?'去收获':step==='growing'?clock((end-now)/1000)+'后熟':
+                    step==='space'?'田已满':step==='locked'?CROPS[i].level+'级解锁':'去种 · 缺 '+(qty-have);
+                if(!done){
+                    ui.box(0,y-2,302,50,'#0D352D',15);ui.box(0,y,302,50,'#30715B',15);
+                    ui.word('›',132,y,22,23,sun);
+                    ui.area('meal-item-'+i,0,y,302,53,()=>ui.findIngredient(i,qty));
+                }
+                dot(g,-123,y,19,milk);produce(g,-123,y,i,.75);
                 ui.word(CROPS[i].name+'  '+have+'/'+qty,-44,y,116,17,milk);
-                ui.word(status,83,y,132,16,sun);
+                ui.word(status,68,y,112,16,done?'#C1ECB8':sun);
             });
             ui.word(deadline,0,-75,316,15,milk,false);
-            if(show){
-                const ready=first(show.i)<=now;
-                ui.button((ready?'去收':'去种')+CROPS[show.i].name,0,-140,225,()=>ui.goPlant(show.i,ready),gold,55,18,'','meals-grow');
+            if(next){
+                ui.button(ingredientButton(next,now),0,-140,225,()=>ui.findIngredient(next.i,next.qty),gold,55,18,'','meals-grow');
             }else ui.button('交付'+meal.name,0,-140,225,
                 ()=>ui.play({type:'serveMeal',slot:menu.day,crop:meal.id}),gold,55,18,'','meals-serve');
         }

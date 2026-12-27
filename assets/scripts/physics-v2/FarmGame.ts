@@ -8,6 +8,7 @@ import {FarmBook,LOCALS,teaOf,giftOf} from './FarmBook';
 import {FarmTea} from './FarmTea';
 import {FARM_ORIGIN,FarmOnline,type Kind} from './FarmOnline';
 import {type Action,CROPS,areaCost,dayOf,nextXp,order,PICNIC,sharedPicnic,areaLevel,feedAdvance,type Farm,dailyMenu,decorOpen,yardOf} from './FarmCore';
+import {ingredient,ingredientButton,kitchenPlan} from './FarmIngredients';
 import {FarmYard} from './FarmYard';
 import {dot,lensArt,navArt,produce} from './FarmArt';
 import {FarmPicnic} from './FarmPicnic';
@@ -76,6 +77,8 @@ export class FarmGame {
     private offset=0;
     private last=0;
     private confirm='';
+    private fieldFrom:'meals'|'picnic'|null=null;
+    private dining=false;
     private spot=0;
     private sample=0;
     private get yardState(){return yardOf(this.me);}
@@ -104,13 +107,14 @@ export class FarmGame {
     enter(){
         this.stopTransient();
         this.audio.prepareFarmFx();
-        this.touring=false;this.follow=null;this.dismiss();this.lastCare=null;
+        this.touring=false;this.dining=false;this.fieldFrom=null;this.follow=null;this.dismiss();this.lastCare=null;
         this.clear();this.scene.reset();this.scene.load();this.page='land';this.slot=-1;this.neighbor=-1;this.confirm='';this.notice='';
         if(this.online){void this.send('view');return;}
         this.local.refresh(Date.now());this.draw();
     }
     dispose(){this.dead=true;this.clear();this.stopTransient();this.teaCard.dispose();this.scene.dispose();this.album.dispose();}
     private stopTransient(){
+        this.album.stopCheers();
         this.harvest.clear();this.lastCare=null;this.lastPicked=[];this.pickedUntil=0;
         if(this.talking){this.talking=false;this.notice='';}
     }
@@ -166,7 +170,7 @@ export class FarmGame {
         if(this.pressed){
             this.intent=this.stamp(this.dialog?this.slot:null,this.last);
             const {x,y,w,h,id}=this.pressed;
-            if(id==='modal-out'||id==='modal-body'||id==='toast')return true;
+            if(id==='modal-out'||id==='modal-body'||id==='toast'||id==='dinner-table')return true;
             if(this.canLift(id)){this.draw();return true;}
             const g=this.pressGlow;
             g.fillColor=paint('#174A32',48);
@@ -274,7 +278,8 @@ export class FarmGame {
             const list=this.page==='friends'||this.page==='visits';
             const ripe=list&&this.local.data.homes.some(f=>f.plots.some(p=>p&&p.end>this.last&&p.end<=t));
             const guardEnded=this.page==='shop'&&this.me.dogUntil>this.last&&this.me.dogUntil<=t;
-            if(this.notice||this.error||changed||ripe||guardEnded||this.page==='picnic'||this.page==='meals'&&this.menuState.pick>=0&&!this.menuState.done||
+            const kitchenClock=this.page==='meals'&&!this.dining&&this.me.plots.some(p=>p&&p.end>this.last);
+            if(this.notice||this.error||changed||ripe||guardEnded||this.page==='picnic'||kitchenClock||
                 this.page==='land'&&(this.farm.plots.some(p=>p&&p.end>=this.last)||this.farm.dogUntil>=this.last||this.guest))this.draw();
             this.last=t;
         }
@@ -287,6 +292,7 @@ export class FarmGame {
     private change(p:Page){
         this.stopTransient();
         if(p!=='picnic')this.scene.reset();
+        this.dining=false;this.fieldFrom=null;
         const latest=this.page==='meals'&&this.menuState.done;
         this.dismiss();
         this.received=false;
@@ -413,11 +419,8 @@ export class FarmGame {
             tip:s=>this.tip(s),change:p=>this.change(p),play:a=>this.commit(a),
             face:(i,x,y,s)=>{const face=this.faces[i];face.active=true;face.setPosition(x,y);face.setScale(s,s,1);},
             choose:(i,k)=>this.choose(i,k),
-            goPlant:(i,ready)=>{
-                this.change('land');
-                if(!ready){this.choose(i,-1);return;}
-                this.slot=this.me.plots.findIndex(p=>p?.crop===i&&p.end<=this.now());
-            },
+            findIngredient:(i,qty)=>this.findIngredient(i,qty),
+            cheer:()=>this.album.cheer(),
             modal:(y,h,close)=>this.modal(y,h,close)
         };
     }
@@ -460,7 +463,15 @@ export class FarmGame {
         if(this.page!=='land'||guest||this.error||this.touring)this.harvest.clear();
         const who=guest?(f.dogUntil>now?1:!this.online?this.neighbor:0):0;
         const editing=this.page==='yard'&&!this.error&&!guest;
-        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),this.page==='shop'&&!this.error,editing,this.touring);
+        const daily=dailyMenu(this.me,now);
+        const atTable=this.page==='meals'&&!this.error&&!guest&&daily.done&&!daily.blocked;
+        if(atTable!==this.dining){
+            this.dining=atTable;
+            if(atTable){this.scene.lens.showYard(true);this.album.cheer();}
+            else {this.scene.lens.reset();this.album.stopCheers();}
+            this.scene.position();
+        }
+        this.scene.refresh(f,now,this.slot,who,guest?this.synced?.code??'我':'',this.page==='land'&&!this.error,this.targets(now),this.page==='shop'&&!this.error,editing||atTable,this.touring);
         const stage=f.picnic??0,task=PICNIC[stage],ready=!!task&&task.needs.every(c=>f.stock[c.i]>=c.qty);
         const look=this.yardState.styles.map((v,i)=>decorOpen(this.me,i)?v:-1);
         const local=!guest&&!this.online&&!this.error,tea=this.tea;
@@ -469,12 +480,12 @@ export class FarmGame {
         this.teaCard.refresh(local&&card,tea.mask,party,party?tea.rounds:tea.rounds+1);
         this.scene.lens.decorMask=guest?0:((look[1]>=0?2:0)|(look[2]>=0?4:0));
         if(editing)look[this.spot]=this.sample;
-        const daily=dailyMenu(this.me,now);
         this.album.refresh(stage,ready,!!guest,this.touring?'tour':editing?'yard':this.page==='picnic'&&!this.error?'card':'off',this.replay,look,
             !guest&&daily.done?daily.choices[daily.pick].id:-1,lit);
         this.scene.lens.picnicStage=this.album.hasTable?stage:null;
         this.scene.life.tick(0,this.scene.lens);
         if(this.dialog==='settings'){
+            this.album.stopCheers();
             this.album.refresh(stage,ready,!!guest,'off',false,look,-1,lit);
             this.teaCard.refresh(false,tea.mask,false,0);
         }
@@ -584,8 +595,7 @@ export class FarmGame {
         }
         const name=LOCALS[who];
         const o=order(this.me),ready=this.me.stock[o.i]>=o.qty;
-        const target=this.me.plots.findIndex(p=>p&&p.crop===o.i&&p.end<=now);
-        const slot=target>=0?target:this.me.plots.findIndex(p=>p?.crop===o.i);
+        const target=ingredient(this.me,o,now);
         if(this.guest){
             this.word(name+'  ·  邻里小帮手',0,y+13,306,14,brown,false);
             this.word(this.notice,0,y-10,305,17);
@@ -593,12 +603,10 @@ export class FarmGame {
             dot(this.g,-137,y,23,'#FFE8A0');produce(this.g,-137,y,o.i,.89);
             this.word(name+'  ·  交货得 '+o.price+' 金币',-22,y+12,169,14,brown,false);
             this.word(this.notice,-22,y-10,169,17);
-            this.control('host-guide',ready?'去仓库':slot>=0?'找作物':'看种子',113,y,89,()=>{
-                if(ready){this.change('stock');return;}
-                if(slot<0){this.market.pick(-1);return;}
-                this.scene.reset();this.slot=slot;this.follow=null;
-                this.tip((this.me.plots[slot]?.end??0)<=this.now()?'找到啦，点亮起的田收获':'这块田里种着'+CROPS[o.i].name+'，看看还要多久');
-                this.audio.farmFx('nav');
+            const label=ready?'去仓库':target.step==='space'?'看田地':ingredientButton(target,now);
+            this.control('host-guide',label,113,y,89,()=>{
+                if(ready)this.change('stock');
+                else this.findIngredient(o.i,o.qty);
             },green,43,16);
         }
         // Catch taps on the speech itself before testing the buildings behind it.
@@ -615,6 +623,29 @@ export class FarmGame {
             if(!this.follow)this.tip('没有空地，等收获后再播种');
         }else if(!this.me.seeds[i])this.market.refill(k,i);
         else this.play('plant',k,i);
+    }
+    private findIngredient(i:number,qty:number){
+        const origin=this.page==='land'?this.fieldFrom:this.page;
+        // Re-evaluate on release. Waiting at a button until a crop ripens
+        // can only change the destination; it can never consume items.
+        const now=this.now(),target=ingredient(this.me,{i,qty},now),crop=CROPS[i];
+        if(target.step==='stored')return;
+        this.change('land');
+        if(origin==='meals'||origin==='picnic')this.fieldFrom=origin;
+        if(target.step==='locked'){
+            this.tip('到 '+crop.level+' 级解锁'+crop.name);
+        }else if(target.step==='sow'){
+            this.choose(i,-1);
+            this.tip(this.me.seeds[i]?'点亮起的空地种'+crop.name:'缺'+crop.name+'种子，选地后可补种');
+        }else{
+            this.slot=target.slot;
+            const plant=this.me.plots[target.slot]!;
+            const name=CROPS[plant.crop].name;
+            if(target.step==='space'){
+                this.tip(target.end<=now?'田已满，先收'+name+'腾地':'田已满，'+name+'最先成熟');
+            }else if(target.step==='gather')this.tip('点亮起的'+name+'收获');
+            else this.tip(name+'已种下 · '+duration((target.end-now)/1000)+'后成熟');
+        }
     }
     private targets(t:number){
         const ids:number[]=[],action=this.follow;
@@ -665,7 +696,9 @@ export class FarmGame {
         const ids=this.targets(now),p=this.me.plots[this.slot],k=this.slot;
         const packet=this.follow==='plant'&&ids.length>0;
         const growing=!!p&&p.end>now&&!packet;
-        const batch=this.follow&&ids.length>1;
+        // A recipe needs one planting first. Do not offer to restock
+        // every empty field until the player actually starts planting.
+        const batch=this.follow&&ids.length>1&&!(packet&&this.fieldFrom&&this.slot<0);
         const x=batch?-92:0,y=-252;
         if(packet){
             this.box(x,y-3,174,56,'#966338',18);this.box(x,y,174,56,milk,18);
@@ -689,9 +722,12 @@ export class FarmGame {
         if(!this.guest){
             const m=this.menuState,meal=m.choices[m.pick];
             const ready=meal&&meal.needs.every(n=>f.stock[n.i]>=n.qty);
-            gardenSigns(ui,m.done?'已交餐':ready?'去交餐':'今日餐单',l.zoom>1,()=>{
+            const task=this.fieldFrom==='picnic'?PICNIC[f.picnic??0]:null;
+            const sign=task?(task.needs.every(c=>f.stock[c.i]>=c.qty)?'去送菜':'回野餐'):
+                m.done?'已交餐':ready?'去交餐':meal&&this.fieldFrom==='meals'?'回餐单':'今日餐单';
+            gardenSigns(ui,sign,l.zoom>1,()=>{
                 l.toggle();this.scene.position();this.slot=-1;
-            },()=>{this.scene.reset();this.slot=-1;});
+            },()=>{this.scene.reset();this.slot=-1;},!!task);
             this.fieldActions(now);
             const status=!p&&!this.follow&&!this.talking;
             if(status&&this.local.unread&&!this.online&&l.y===0)
@@ -822,29 +858,24 @@ export class FarmGame {
             return;
         }
         this.word(['奶兔的萝卜篮','奶狗的番茄盘','奶蛙的玉米沙拉'][stage],0,-41,312,20);
-        const missing=task.needs.find(c=>f.stock[c.i]<c.qty);
-        task.needs.forEach(({i,qty},j)=>{
-            const x=(j-(task.needs.length-1)/2)*168,w=task.needs.length===1?252:162;
-            const left=qty-f.stock[i],crop=CROPS[i];
-            const first=Math.min(...f.plots.map(p=>p?.crop===i?p.end:Infinity));
-            const when=first<=now?'可收获':isFinite(first)?duration((first-now)/1000)+'后熟':f.level<crop.level?crop.level+'级解锁':duration(crop.time)+'成熟';
-            this.box(x,-98,w,72,left>0?'#FCECC1':'#E3F2CB');
+        const {rows,next}=kitchenPlan(f,task,now);
+        rows.forEach(({i,qty,have,step,end},j)=>{
+            const x=(j-(rows.length-1)/2)*168,w=rows.length===1?252:162;
+            const crop=CROPS[i],done=step==='stored';
+            const status=done?'已备齐':step==='gather'?'去收获':step==='growing'?duration((end-now)/1000)+'后熟':
+                step==='space'?'田已满':step==='locked'?crop.level+'级解锁':'还缺 '+(qty-have)+' 个';
+            this.box(x,-101,w,72,done?'#A6CA7F':'#D59A4D');
+            this.box(x,-98,w,72,done?'#E3F2CB':'#FCECC1');
             produce(this.g,x-51,-85,i,.63);
-            this.word(crop.name+' '+f.stock[i]+'/'+qty,x+14,-85,w-35,16);
-            this.word(left>0?'缺 '+left+' · '+when:'已备齐',x,-115,w-4,14,brown,false);
+            this.word(crop.name+' '+have+'/'+qty,x+14,-85,w-35,16);
+            this.word(status+(done?'':'  ›'),x,-115,w-4,15,brown);
+            if(!done)this.area('picnic-item-'+i,x,-98,w,72,()=>this.findIngredient(i,qty));
         });
         this.word('交付得 '+task.price+' 金币  ·  '+task.xp+' 经验',0,-157,316,17);
         this.word(sharedPicnic(f)?'和仓库是同一单，只需交一次':'野餐单与仓库订单分别交付',0,-185,322,14,brown,false);
-        if(!missing)this.control('picnic-'+stage,'送到野餐桌',0,-235,230,()=>this.play('picnic',stage),green,47,18);
-        else{
-            const c=CROPS[missing.i],locked=c.level>f.level;
-            this.control('picnic-plant-'+missing.i,locked?'回田地升级':'去种'+c.name,0,-235,230,()=>{
-                this.change('land');
-                if(locked){this.tip('收获和照料作物，升到 '+c.level+' 级解锁'+c.name);return;}
-                this.choose(missing.i,-1);
-                this.tip(f.plots.some(p=>!p)?'已选'+c.name+'，点亮起的空地播种':'已选'+c.name+'，收获后可腾出空地');
-            },green,47,18);
-        }
+        if(!next)this.control('picnic-'+stage,'送到野餐桌',0,-235,230,()=>this.play('picnic',stage),green,47,18);
+        else this.control('picnic-plant-'+next.i,ingredientButton(next,now),0,-235,230,
+            ()=>this.findIngredient(next.i,next.qty),green,47,18);
     }
     private pager(count:number,n:number,y:number){
         if(this.offset>=n)this.control('prev-'+this.offset,'上一页',-88,y,130,()=>{this.offset-=n;},milk,37,15);

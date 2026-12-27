@@ -26,13 +26,13 @@ export function resourcesBar(ui:FarmUI,settings:()=>void){
     dot(g,163,351,10.8,green);dot(g,163,351,5,cream);
     area('settings',163,351,55,56,settings);
 }
-export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void){
+export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void,picnic=false){
     const {g,box,word,area,change}=ui;
-    for(const [x,w,s,id] of [[-123,123,meal,'meals'],[-12,83,'小院','yard']] as const){
+    for(const [x,w,s,id] of [[-123,123,meal,picnic?'picnic':'meals'],[-12,83,'小院','yard']] as const){
         box(x,276,w,40,wood,12);box(x,278,w-3,39,'#DB8B3E',12);
         box(x,280,w-7,32,'#FFE5A6',9);
         const a=x-w/2+20;
-        if(id==='meals'){
+        if(id!=='yard'){
             dot(g,a,280,12,'#C67743');dot(g,a,281,11,cream);
             dot(g,a,281,8,'#FBD696');dot(g,a-3,282,4,'#D95123');dot(g,a+3,279,4,'#62A536');
         }else toolArt(g,'shop',a,281,25);

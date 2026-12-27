@@ -577,3 +577,61 @@ test('river furniture follows each lens and never covers the blanket or fields',
     assert.equal(at(-116, -378), null, 'hidden under navigation');
     assert.equal(at(104, -378), null);
 });
+
+const { ingredient, ingredientButton, kitchenPlan } = current('FarmIngredients');
+
+test('the earliest matching planting wins without sowing, charging, or mutating the farm', () => {
+    const f = makeFarm(T);
+    const need = { i: 0, qty: 3 };
+    f.seeds[0] = 0;
+    f.plots[1] = { ...sproutForKitchen(0), end: T + 1234 };
+    f.plots[5] = { ...sproutForKitchen(0), end: T + 550 };
+    const snapshot = structuredClone(f);
+    assert.equal(ingredient(f, need, T).step, 'growing');
+    assert.equal(ingredient(f, need, T).slot, 5);
+    const ripe = ingredient(f, need, T + 550);
+    assert.equal(ripe.step, 'gather');
+    assert.equal(ripe.slot, 5);
+    assert.equal(ingredientButton(ripe, T + 550), '去收萝卜');
+    assert.deepEqual(f, snapshot);
+});
+
+function sproutForKitchen(crop) {
+    return { crop, start: T - 1000, end: T + 5000, wet: false, fed: false, trouble: '', taken: [], cared: false };
+}
+
+test('a missing ingredient still growing on the last plot never suggests buying more', () => {
+    const f = makeFarm(T);
+    f.level = 11;
+    f.plots = Array(16).fill(null);
+    f.plots[15] = sproutForKitchen(3);
+    const meal = { needs: [{ i: 3, qty: 3 }, { i: 0, qty: 2 }] };
+    assert.equal(kitchenPlan(f, meal, T).next.step, 'sow');
+    assert.equal(kitchenPlan(f, meal, T).next.i, 0);
+    f.plots[7] = { ...sproutForKitchen(0), end: T };
+    const mixed = kitchenPlan(f, meal, T);
+    assert.equal(mixed.next.slot, 7);
+    assert.equal(mixed.waiting.slot, 15);
+    assert.equal(mixed.unsown, 0);
+    assert.equal(kitchenPlan(f, meal, T + 5000).waiting, undefined);
+    f.stock[0] = 2;
+    assert.equal(kitchenPlan(f, meal, T).next.slot, 15);
+    f.stock[3] = 3;
+    assert.equal(kitchenPlan(f, meal, T).next, undefined);
+});
+
+test('locked crops and full plots offer a real next step without spending anything', () => {
+    const f = makeFarm(T);
+    const corn = { i: 2, qty: 3 };
+    assert.equal(ingredient(f, corn, T).step, 'locked');
+    f.level = 2;
+    f.plots = Array.from({ length: 6 }, () => sproutForKitchen(1));
+    f.plots[4].end = T + 400;
+    const wait = ingredient(f, corn, T);
+    assert.equal(wait.step, 'space');
+    assert.equal(wait.slot, 4);
+    assert.equal(ingredientButton(wait, T), '看最早成熟的田');
+    assert.equal(ingredientButton(wait, T + 400), '先去收获腾地');
+    f.plots[1] = null;
+    assert.equal(ingredient(f, corn, T).step, 'sow');
+});

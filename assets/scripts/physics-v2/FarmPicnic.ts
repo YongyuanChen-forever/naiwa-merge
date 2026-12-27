@@ -30,14 +30,13 @@ function feast(g:Graphics,stage:number,cloth:number,served:number){
     g.clear();
     if(cloth>=0||stage)tablecloth(g,Math.max(0,cloth));
     if(!stage){
-        if(served>=0)dish(g,0,-50,served,1.02);
-        else basket(g,0,-57,1.47,0);
+        if(served<0)basket(g,0,-57,1.47,0);
         return;
     }
     basket(g,-65,-51,1.28,0);
     for(let i=0;i<2;i++){
         const x=i===0?61:0,y=i===0?-53:-62;
-        if(i===1&&served>=0){dish(g,x,-53,served,.69);continue;}
+        if(i===1&&served>=0)continue;
         oval(g,x,y-3,24,11,'#B75635');oval(g,x,y,24,11,cream);oval(g,x,y,19,8,'#AFD4BD');
         if(stage>=i+2){
             for(let j=0;j<3;j++)cropIcon(g,x+(j-1)*11,y+(j===1?10:5),i+1,24);
@@ -54,6 +53,9 @@ class Group {
     private readonly actors:Node[]=[];
     private readonly shadows:Graphics;
     private readonly dishes:Graphics;
+    private plate?:Graphics;
+    private readonly hearts:Node[]=[];
+    private toast=-1;
     private stage=-1;
     private cloth=-2;
     private served=-1;
@@ -69,9 +71,33 @@ class Group {
         }
         this.dishes=uiNode(root,'Food').addComponent(Graphics);
     }
+    cheer(){this.toast=0;}
+    stopCheers(){
+        this.toast=-1;
+        for(const heart of this.hearts)heart.active=false;
+        if(this.plate)this.plate.node.setPosition(0,0);
+    }
+    private heart(i:number){
+        if(this.hearts[i])return this.hearts[i];
+        const n=uiNode(this.root,'SupperHeart');
+        const g=n.addComponent(Graphics);
+        for(const [s,c] of [[1.22,cream],[1,'#EE5150']] as const){
+            g.fillColor=paint(c);g.moveTo(0,-10*s);
+            g.bezierCurveTo(-21*s,3*s,-7*s,16*s,0,7*s);
+            g.bezierCurveTo(7*s,16*s,21*s,3*s,0,-10*s);g.fill();
+        }
+        oval(g,-5,4,2,1.5,'#FFE8D0');
+        this.hearts[i]=n;
+        return n;
+    }
     refresh(stage:number,cloth:number,framed=false,served=-1,lit=false){
         if(stage!==this.stage||this.cloth!==cloth||this.served!==served||this.lit!==lit){
             this.served=served;this.cloth=cloth;feast(this.dishes,stage,cloth,served);
+            if(served>=0){
+                const plate=this.plate??=uiNode(this.root,'DishOfTheDay').addComponent(Graphics);
+                plate.node.active=true;plate.clear();
+                dish(plate,0,stage?-53:-50,served,stage ? .74 : 1.02);
+            }else if(this.plate)this.plate.node.active=false;
             this.lit=lit;
             if(lit)lanterns(this.dishes);
         }
@@ -87,7 +113,26 @@ class Group {
             oval(this.shadows,xs[i],-32,s*(i===1?40:27),6,'#524829',111);
         }
     }
-    animate(t:number,bounce:number){
+    animate(t:number,bounce:number,dt=0){
+        if(this.toast>=0){
+            this.toast+=dt;
+            if(this.toast>=1.4)this.stopCheers();
+            else{
+                // A single visual clock. Replaying the greeting cannot reissue a meal.
+                const drop=Math.min(1,this.toast/.34);
+                if(this.plate)this.plate.node.setPosition(0,38*(1-drop*drop));
+                bounce=this.toast-.26;
+                for(let i=0;i<this.actors.length;i++){
+                    const actor=this.actors[i],heart=this.heart(i);
+                    const progress=(bounce-i*.09)/.88;
+                    heart.active=actor.active&&progress>0&&progress<1;
+                    if(!heart.active)continue;
+                    const s=Math.min(1,progress*6,(1-progress)*4);
+                    heart.setScale(s,s,1);
+                    heart.setPosition(actor.position.x+9*Math.sin(progress*5+i),2*this.heights[i]+49+progress*29);
+                }
+            }
+        }
         for(let i=0;i<3;i++){
             const a=this.actors[i];if(!a.active)continue;
             const dy=Math.max(0,Math.sin((bounce-.07*i)*Math.PI*3));
@@ -120,6 +165,8 @@ export class FarmPicnic {
     private disposed=false;
     private time=0;
     private tableAvailable=false;
+    cheer(){this.small.cheer();}
+    stopCheers(){this.small.stopCheers();}
     get hasTable(){return this.bank.active&&this.tableAvailable;}
     constructor(world:Node,parent:Node,theme:NaiwaTheme){
         this.bank=uiNode(world,'RiverPicnic');
@@ -207,7 +254,7 @@ export class FarmPicnic {
         this.placeOnBank();
         if(this.bank.active&&this.small.root.active){
             this.worldDecor.tick(t);
-            this.small.animate(t,tourTime??-1);
+            this.small.animate(t,tourTime??-1,Math.min(.06,dt));
         }
         if(tourTime!==null){
             const a=tourTime-.53;

@@ -14,7 +14,8 @@ export interface FarmUI {
     tip(s:string):void;
     play(a:Action):boolean;
     choose(crop:number,slot:number):void;
-    goPlant(crop:number,ready:boolean):void;
+    findIngredient(crop:number,qty:number):void;
+    cheer():void;
     face(index:number,x:number,y:number,scale:number):void;
     modal(y:number,h:number,close:()=>void):void;
     change(p:Page):void;
