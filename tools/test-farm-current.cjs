@@ -56,8 +56,13 @@ function denied(f, a, reason, now = T, target) {
 function port(raw) {
     return {
         raw, fault: '', writes: 0,
-        read(key) { assert.equal(key, 'naiwa.garden.local:save'); return this.raw; },
+        // Auxiliary snapshots are separate keys. Faults and write counts below target the primary only.
+        read(key) {
+            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) return this[key];
+            assert.equal(key, 'naiwa.garden.local:save'); return this.raw;
+        },
         write(key, text) {
+            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) { this[key] = text; return true; }
             assert.equal(key, 'naiwa.garden.local:save');
             this.writes++;
             if (this.fault === 'reject') return false;
@@ -709,33 +714,43 @@ test('five tours of growth goals unlock from a fresh farm with six beds and no g
     const f = makeFarm(T);
     let now = T;
     // Round one stays at six species. It earns enough XP for both crops in round two.
-    for (let id = 1; id <= 12 + 4 * 16; id++) {
-        const task = farmTasks(f, now).main, { crop, goal, kind } = task;
-        const round = id <= 12 ? 0 : 1 + Math.floor((id - 13) / 16);
-        const first = round === 0 ? 1 : 13 + (round - 1) * 16;
-        assert.equal(crop, Math.floor((id - first) / 2));
-        assert.deepEqual([task.id, goal, task.count, task.level], [
-            id, Math.min(6, 3 + round), 0, CROPS[crop].level,
-        ]);
-        assert.ok(f.level >= task.level);
-        if (kind === 'plant') {
-            if (goal > f.seeds[crop]) act(f, buy(goal - f.seeds[crop], crop), now);
-            for (let slot = 0; slot < goal; slot++) act(f, seed(slot, crop), now);
-        } else {
-            assert.equal(kind, 'harvest');
-            now += CROPS[crop].time * 1000;
-            act(f, { type: 'reap' }, now);
+    let next = 1;
+    const lengths = [];
+    for (let round = 0; round < 5; round++) {
+        const route = CROPS.filter(c => c.slot < 6 || c.level <= f.level);
+        lengths.push(route.length);
+        const first = next;
+        for (; next < first + 2 * route.length; next++) {
+            const id = next, task = farmTasks(f, now).main, { crop, goal, kind } = task;
+            assert.equal(crop, route[Math.floor((id - first) / 2)].slot);
+            assert.deepEqual([task.id, goal, task.count, task.level], [
+                id, Math.min(6, 3 + round), 0, CROPS[crop].level,
+            ]);
+            assert.ok(f.level >= task.level);
+            if (kind === 'plant') {
+                if (goal > f.seeds[crop]) act(f, buy(goal - f.seeds[crop], crop), now);
+                for (let slot = 0; slot < goal; slot++) act(f, seed(slot, crop), now);
+            } else {
+                assert.equal(kind, 'harvest');
+                now += CROPS[crop].time * 1000;
+                act(f, { type: 'reap' }, now);
+            }
+            assert.equal(farmTasks(f, now).main.count, goal);
+            const { level, xp, coins, bags } = f, up = Number(xp + task.xp >= level * 18);
+            const action = {type:'claimGrowth',slot:id,crop:dayOf(now),
+                quote:'grow:'+round+':'+(id%2?'plant':'harvest')+':'+CROPS[crop].id};
+            act(f, action, now);
+            assert.deepEqual([f.level, f.xp, f.coins, f.bags, diamonds(f)],
+                [level + up, xp + task.xp - up * level * 18, coins + task.coins + up * 10, bags + up, 0]);
+            assert.ok(validFarm(f));
+            denied(f, action, /更新/, now);
         }
-        assert.equal(farmTasks(f, now).main.count, goal);
-        const { level, xp, coins, bags } = f, up = Number(xp + task.xp >= level * 18);
-        const action = {type:'claimGrowth',slot:id,crop:dayOf(now),
-            quote:'grow:'+round+':'+(id%2?'plant':'harvest')+':'+CROPS[crop].id};
-        act(f, action, now);
-        assert.deepEqual([f.level, f.xp, f.coins, f.bags, diamonds(f)],
-            [level + up, xp + task.xp - up * level * 18, coins + task.coins + up * 10, bags + up, 0]);
-        assert.ok(validFarm(f));
-        denied(f, action, /更新/, now);
+        console.log('tour',round + 1,route.length,'tasks',next - 1,'minutes',(now - T)/60000,
+            'level',f.level,'xp',f.xp,'coins',f.coins);
     }
+    assert.deepEqual(lengths.slice(0, 2), [6, 8]);
+    assert.equal(lengths.at(-1), CROPS.length);
+    assert.ok(next > 76);
 });
 
 test('the active helper gets credit for watering, an automatic visit or theft does not count', () => {
@@ -917,7 +932,7 @@ function cornOrder() {
 }
 test('29 corn with 5 reserved sell 24 at 7 coins, preserving the order and other crop groups', () => {
     const f = cornOrder();
-    assert.deepEqual(reservedStock(f, T), [0, 0, 5, 0, 0, 0, 0, 0]);
+    assert.deepEqual(reservedStock(f, T), [0, 0, 5, ...Array(CROPS.length - 3).fill(0)]);
     assert.equal(extraValue(f, T), 168);
     f.stock[1] = 4;
     const corn = sale(f, 'sellExtra', 2);
@@ -957,13 +972,13 @@ test('different confirmed sales respect the scope shown, even with reserved picn
     f.picnic = 2;
     f.stock.fill(10);
     act(f, { type: 'takeMeal', slot: dayOf(T), crop: dailyMenu(f, T).choices[1].id }, T);
-    assert.deepEqual(reservedStock(f, T), [3, 2, 11, 0, 0, 0, 0, 0]);
+    assert.deepEqual(reservedStock(f, T), [3, 2, 11, ...Array(CROPS.length - 3).fill(0)]);
     const before = f.coins, value = extraValue(f, T);
     act(f, sale(f, 'sellExtra'), T);
-    assert.deepEqual(f.stock, [3, 2, 10, 0, 0, 0, 0, 0]);
+    assert.deepEqual(f.stock, [3, 2, 10, ...Array(CROPS.length - 3).fill(0)]);
     assert.equal(f.coins, before + value);
     act(f, sale(f, 'sell', 2), T);
-    assert.deepEqual(f.stock, [3, 2, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(f.stock, [3, 2, 0, ...Array(CROPS.length - 3).fill(0)]);
     assert.equal(f.coins, before + value + 70);
     act(f, sale(f, 'sellAll'), T);
     assert.equal(f.coins, before + value + 84);
@@ -1037,7 +1052,8 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
         const padded = structuredClone(old.data);
         for (const farm of [padded.self,...padded.homes]) {
             assert.equal(farm.stock.length,6);
-            farm.stock.push(0,0); farm.seeds.push(0,0);
+            farm.barn=1;
+            while(farm.stock.length<CROPS.length){farm.stock.push(0); farm.seeds.push(0);}
         }
         assert.deepEqual(b.data, padded);
         assert.equal(p.raw, raw);

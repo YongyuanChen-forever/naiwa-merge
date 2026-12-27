@@ -192,7 +192,7 @@ function watermelon(b:Brush,icon:boolean){
 const mature=[carrot,tomato,corn,strawberry,pumpkin,watermelon];
 export function cropIcon(g:Graphics,x:number,y:number,crop:number,size:number):void {
     const i=CROPS[crop].art,s=size/(i===0||i===4?34:i===2?33:32);
-    if(i===6||i===7){glyph(g,i===6?3:7,x,y,size);return;}
+    if(i>=6){glyph(g,i<8?(i-6)*4+3:15+(i-8)*4,x,y,size);return;}
     mature[i](new Brush(g,x,y-(i>=4?14:16)*s,s),true);
 }
 
@@ -251,12 +251,12 @@ export function cropCluster(g:Graphics|CropProbe,x:number,y:number,p:Plant,now:n
         const radius=ripe?14:young?9:12;
         b.oval('#502316',1.5,-.5,radius,4,86);
         b.oval('#4B1B11',.5,0,radius*.64,2.2,120);
-        if(art===6||art===7){
+        if(art>=6){
             const size=(ripe?34:young?20:29)*scale*growth;
             const cy=y+dy+size*.42;
             if(g instanceof CropProbe){
                 g.fillColor=ink('#FFFFFF');g.ellipse(x+dx,cy,size*.42,size*.46);g.fill();
-            }else glyph(g,(art===6?0:4)+(ripe?2:young?0:1),x+dx,cy,size);
+            }else glyph(g,(art<8?(art-6)*4:12+(art-8)*4)+(ripe?2:young?0:1),x+dx,cy,size);
         }else if(!ripe)growing(b,art,young);
         else {
             mature[art](b,false);

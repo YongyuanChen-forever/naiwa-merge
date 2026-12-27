@@ -23,7 +23,9 @@ const { FarmBook, validFarm } = require(path.join(root,'FarmBook.ts'));
 const { CROPS, LIVESTOCK, dayOf, farmTasks, ranchOpen, husbandry } = require(path.join(root,'FarmCore.ts'));
 const farm='naiwa.garden.local:save';
 function fixture(){
-    const database=new Map([[farm,'official-bytes'],['naiwa.classic:save','other-bytes']]);
+    const protectedKeys=[farm,'naiwa.classic:save','naiwa.garden.local:before-118','naiwa.garden.local:damaged-118',
+        'naiwa.lab.117:active','naiwa.lab.117:backup'];
+    const database=new Map(protectedKeys.map((k,i)=>[k,'private fixture '+i]));
     const touched=[];
     let wall=12345;
     const backing={
@@ -32,9 +34,8 @@ function fixture(){
     };
     const start=()=>new FarmLab(backing,()=>wall);
     return {lab:start(),database,backing,start,tick:ms=>wall+=ms,check(){
-        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.117:')));
-        assert.equal(database.get(farm),'official-bytes');
-        assert.equal(database.get('naiwa.classic:save'),'other-bytes');
+        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.118:')));
+        protectedKeys.forEach((k,i)=>assert.equal(database.get(k),'private fixture '+i));
     }};
 }
 test('startup, play, edit, backup, reboot, advance day, restore and reset stay in test storage',()=>{
@@ -76,14 +77,22 @@ test('all normal presets load through FarmBook for '+CROPS.length+'/'+LIVESTOCK.
         const f=b.data.self;
         assert.ok(validFarm(f));
         if(name==='新品刚解锁'||name==='旧四只在产'){
-            assert.equal(f.level,7);
-            assert.equal(husbandry(f).level,5);
+            assert.equal(f.level,name==='旧四只在产'?7:15);
+            assert.equal(husbandry(f).level,name==='旧四只在产'?5:8);
             assert.ok(f.coins>=1000);
             assert.equal(f.ranch.pens.length,4);
             assert.ok(f.ranch.pens.every(p=>p.owned&&p.readyAt>lab.now()));
             assert.ok(f.stock.slice(6).concat(f.seeds.slice(6)).every(v=>v===0));
             lab.advance('产出');
             assert.ok(f.ranch.pens.every(p=>p.readyAt<=lab.now()));
+            assert.equal(f.barn,name==='旧四只在产'?2:1);
+        }else if(name==='旧山羊在产'){
+            assert.equal(f.barn,2);
+            assert.ok(f.ranch.pens[LIVESTOCK.find(a=>a.id==='goat').slot].readyAt>lab.now());
+        }else if(name==='全解锁'||name==='缺粮零金币'){
+            assert.equal(f.barn,3);
+            assert.equal(f.ranch.pens.length,LIVESTOCK.length);
+            assert.ok(f.ranch.pens.every(p=>p.owned));
         }
     }
     check();
@@ -112,7 +121,7 @@ test('failed load or save never opens a real key and recovery can replace a brok
     assert.deepEqual(database,old);
     backing.reject=false;b.retry();
     assert.equal(b.issue,undefined);
-    database.set('naiwa.lab.117:active','{bad clock');
+    database.set('naiwa.lab.118:active','{bad clock');
     assert.equal(start().open().issue,'read-failed');
     lab.restore();
     assert.equal(start().open().issue,undefined);
@@ -135,6 +144,8 @@ test('controlled stage replaces the startup adapter and only the farm simulation
     const storage=from('platform/CocosStorage.ts');
     assert.match(storage,/createCocosStorage\(\): StoragePort \{ return farmLab\.storage;/);
     assert.match(from('physics-v2/MapHub.ts'),/this.lab=new FarmLabPanel/);
+    assert.match(from('physics-v2/NaiwaPreviewBootstrap.ts'),/farmLab.shareDetails/);
+    assert.match(from('physics-v2/FarmTabletLab.ts'),/TabletHitAreas/);
     assert.match(from('physics-v2/FarmGame.ts'),/private local=farmLab.open\(\)/);
     assert.doesNotMatch(from('physics-v2/FarmGame.ts'),/refresh\(Date.now|new FarmBook|this.net.now\(\):Date.now/);
     assert.ok(!fs.existsSync(path.join(root,'FarmLab.ts')));
@@ -151,8 +162,12 @@ test('all editor mutations are validated, levels respect existing ownership and 
     lab.preset('新品刚解锁');
     for(const [k,n] of [['金币',100],['钻石',1],['种植',1],['畜牧',1],['种子',3],['饲料',5]])lab.adjust(k,n);
     const f=lab.open().data.self;
-    assert.deepEqual([f.coins,f.tasks.gems,f.level,husbandry(f).level,f.seeds[0],f.stock[0]],[3100,1,8,6,9,30]);
+    assert.deepEqual([f.coins,f.tasks.gems,f.level,husbandry(f).level,f.seeds[0],f.stock[0]],[3100,1,16,9,9,30]);
+    const upgrade=lab.open();
     const last=LIVESTOCK.length-1;
+    assert.throws(()=>lab.animal(last,'待喂'),/先扩建/);
+    upgrade.play({type:'expandBarn',cost:0,slot:3},lab.now());
+    assert.equal(upgrade.data.self.barn,3);
     lab.animal(last,'未养');
     assert.ok(!lab.open().data.self.ranch.pens[last]?.owned);
     lab.animal(last,'待喂');
@@ -181,5 +196,46 @@ test('clock jumps do not harvest, change inventory or pay rewards and survive re
     lab.advance('午夜前');
     assert.equal((lab.now()+28800000)%86400000,86400000-30000);
     assert.deepEqual(start().open().data.self,after);
+    check();
+});
+
+test('migration checkpoint and quarantine follow the active test farm without crossing presets',()=>{
+    const {lab,check,start}=fixture(),before='naiwa.garden.local:before-118',damaged='naiwa.garden.local:damaged-118';
+    lab.preset('旧山羊在产');
+    const original=lab.storage.read(farm);
+    assert.equal(lab.storage.read(before),null);
+    const book=lab.open();
+    assert.equal(book.data.self.barn,2);
+    assert.equal(lab.storage.read(before),null);
+    book.play({type:'buy',crop:0,qty:1,cost:CROPS[0].cost},lab.now());
+    assert.equal(book.issue,undefined);
+    assert.equal(lab.storage.read(before),original);
+    lab.saveBackup();
+    lab.preset('损坏档');
+    assert.equal(lab.storage.read(before),null);
+    assert.ok(!lab.open().canRestore);
+    lab.restore();
+    assert.equal(lab.storage.read(before),original);
+    lab.storage.write(farm,'{bad');
+    const broken=start().open();
+    assert.equal(broken.issue,'invalid-save');
+    assert.ok(broken.canRestore&&broken.restoreBackup());
+    assert.equal(lab.storage.read(damaged),'{bad');
+    assert.equal(lab.storage.read(before),original);
+    lab.reset();
+    assert.equal(lab.storage.read(damaged),null);
+    assert.equal(lab.storage.read(before),null);
+    check();
+});
+test('final seed, feed and animal slots remain available after edits and session restart',()=>{
+    const {lab,check,start}=fixture();
+    lab.preset('全解锁');
+    const crop=CROPS.length-1,pen=LIVESTOCK.length-1;
+    lab.adjust('种子',3,crop);
+    lab.adjust('饲料',5,crop);
+    lab.animal(pen,'在产');
+    const f=start().open().data.self;
+    assert.deepEqual([f.seeds[crop],f.stock[crop]],[21,30]);
+    assert.ok(f.ranch.pens[pen].readyAt>lab.now());
     check();
 });

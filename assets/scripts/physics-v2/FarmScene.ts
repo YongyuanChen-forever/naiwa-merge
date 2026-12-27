@@ -1,9 +1,9 @@
 import {clearGlyphs} from './FarmGlyphs';
-import {Graphics,Mask,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
+import {screen,view,Graphics,Mask,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {areaLevel,areaCost,type Farm} from './FarmCore';
-import {FarmLens,PAINT_ORDER,PICNIC_SITE,signsVisible,hostVisible} from './FarmLens';
+import {buildings,facade,FarmLens,PAINT_ORDER,PICNIC_SITE,signsVisible,hostVisible} from './FarmLens';
 import {dot,oval,plot,picnicGarden} from './FarmArt';
 import {hitsCrop} from './FarmCrops';
 import {FarmCareFx} from './FarmCareFx';
@@ -56,8 +56,9 @@ export class FarmScene {
         const farmer=uiNode(guide,'Gardener');
         for(const rank of [6,5,8] as const)this.people.push(theme.mountPortrait(farmer,rank,34,false,false).node);
         this.companion=new FarmCompanion(farmer,shadow.node);
-        for(const [x,text] of [[-106,'仓库'],[118,SHOP_NAME]] as const){
-            const sign=uiNode(world,'VillageSign');this.signs.push(sign);sign.setPosition(x,115);
+        for(const {x,id} of buildings){
+            const text=id==='stock'?'仓库':SHOP_NAME;
+            const sign=uiNode(world,'VillageSign');this.signs.push(sign);sign.setPosition(x,facade.signY);
             const g=sign.addComponent(Graphics),w=66;
             fillBox(g,0,-1,w+5,29,12,'#793F1F');fillBox(g,0,1,w+3,27,11,'#E09C54');
             fillBox(g,0,2,w,23,10,'#FFEEB4');
@@ -119,6 +120,22 @@ export class FarmScene {
         this.world.setScale(z,z,1);
         this.guide.active=hostVisible(this.world.position.y,z);
         for(const sign of this.signs)sign.active=!this.visiting&&signsVisible(this.world.position.y,z);
+    }
+    // Convert logical screen pixels back to IslandStage units. Map zoom moves
+    // the building, not the player's finger threshold. Freeze this at touch-down.
+    navigationTolerance(){
+        const pixels=view.getScaleY()*(this.world.parent?.worldScale.y??1)/screen.devicePixelRatio;
+        return pixels>0?Math.max(7,Math.min(22,14/pixels)):14;
+    }
+    private pressedSign=-1;
+    pressBuilding(id:'shop'|'stock'|null){
+        const index=buildings.findIndex(b=>b.id===id);
+        if(index===this.pressedSign)return;
+        const prior=this.signs[this.pressedSign];
+        if(prior){prior.setScale(1,1,1);prior.setPosition(prior.position.x,facade.signY);}
+        this.pressedSign=index;
+        const next=this.signs[index];
+        if(next){next.setScale(1.12,1.12,1);next.setPosition(next.position.x,facade.signY-3);}
     }
     press(i:number){
         const k=i>=0?i:this.selection,point=this.lens.grid.cells[k];

@@ -1036,6 +1036,7 @@ export class NaiwaPreviewBootstrap extends Component {
     }
 
     private show(): void {
+        if (this.suspended) this.sharing?.register();
         this.controls?.interrupt();
         this.suspended = false;
         this.returning = true;

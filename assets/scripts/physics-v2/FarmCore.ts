@@ -32,6 +32,7 @@ export interface Farm {
     dogUntil:number; bags:number; day:number; orders:number; log:string[]; picked:number; visits:number;
     ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
     yard?:Yard; // Added on a successful write, never by reading an older save.
+    barn?:number; // Unset on 1.1.17 and older snapshots.
     ranch?:Ranch; // The first adoption creates the ranch in the same transaction as payment.
     seedId?:number;
     tasks?:TaskProgress; // Older saves start with no credit from previous harvests or log text.
@@ -43,7 +44,7 @@ export interface Action {
     quote?:string; // State when the player was shown the transaction.
 }
 export function makeFarm(now:number):Farm {
-    return {level:1,xp:0,coins:40,seedId:now>>>0,seeds:CROPS.map(c=>c.starter),stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
+    return {barn:1,level:1,xp:0,coins:40,seedId:now>>>0,seeds:CROPS.map(c=>c.starter),stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
         dogUntil:0,bags:2,day:-1,orders:0,log:[],picked:0,visits:0,ticket:issue(0,1),picnic:0};
 }
 export function cropAt(f:Farm,i:number,now:number,slot:number):Plant {
@@ -209,9 +210,21 @@ export function validRanch(f:Farm){
     return (starter||firstAllowed)&&expanded===(r.version===2)&&minActions+2*Math.max(stock,r.collected??0)<=r.revision;
 }
 // The sequence prevents an old tap from matching a later cycle with identical balances.
+export const barnStep=(i:number)=>Math.min(3,LIVESTOCK[i].zone+1);
+export function barnLimit(f:Farm){
+    if(!ranchOpen(f))return 1;
+    const herd=husbandry(f).level;
+    return LIVESTOCK.reduce((top,a)=>a.level<=f.level&&a.herd<=herd?Math.max(top,barnStep(a.slot)):top,1);
+}
+export function migrateBarn(f:Farm){
+    // Grandfather the old hillside entitlement, including eligible players who had not yet adopted.
+    let built=f.barn??Math.min(2,barnLimit(f));
+    f.ranch?.pens.forEach((p,i)=>{if(p.owned||p.readyAt||p.stock)built=Math.max(built,barnStep(i));});
+    f.barn=built;
+}
 export function ranchQuote(f:Farm,i:number,now:number){
     const p=penOf(f,i);
-    return JSON.stringify([i,f.ranch?.revision??0,p.owned,p.readyAt,p.stock,reservedProduct(f,i,now),
+    return JSON.stringify([i,f.barn??1,f.ranch?.revision??0,p.owned,p.readyAt,p.stock,reservedProduct(f,i,now),
         f.coins,f.level,f.ranch?.collected??0,husbandry(f).level,ranchOpen(f),saleQuote(f,now)]);
 }
 function ranchAction(f:Farm,a:Action,i:number,now:number){
@@ -229,6 +242,7 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
     let msg:string;
     if(a.type==='adopt'){
         requireRule(!p?.owned,'已有'+spec.name);
+        requireRule((f.barn??1)>=barnStep(i),'请先免费扩建牧舍');
         requireRule(a.cost===spec.cost&&(a.qty===undefined||a.qty===1),'价格已更新，请重新确认');
         requireRule(f.coins>=spec.cost,'金币不足，去仓库出售收成');
         if(i>=r.pens.length){
@@ -247,15 +261,15 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
             const readyAt=now+spec.time*1000;
             requireRule(Number.isSafeInteger(readyAt),'请校准设备时间');
             f.stock[spec.feed]--;p.readyAt=readyAt;
-            msg='喂了'+spec.name+'，'+CROPS[spec.feed].name+' -1';
+            msg=spec.id==='bee'?'已摆花，蜜蜂开始采蜜':'喂了'+spec.name+'，'+CROPS[spec.feed].name+' -1';
         }else if(a.type==='collectAnimal'){
             requireRule(p.readyAt>0&&now>=p.readyAt,'还没有可收取的'+spec.product);
             // A single feeding produces exactly one item, however long the player was away.
             p.readyAt=0;p.stock++;r.collected=(r.collected??0)+1;
             msg=spec.product+' +1';
         }else{
-            const qty=sellableProduct(f,i,now),amount=qty*spec.sell;
-            requireRule(qty>0&&a.qty===qty&&a.cost===amount,'库存或价格已更新，请重新确认');
+            const max=sellableProduct(f,i,now),qty=a.qty??0,amount=qty*spec.sell;
+            requireRule(Number.isSafeInteger(qty)&&qty>0&&qty<=max&&a.cost===amount,'库存或价格已更新，请重新确认');
             requireRule(Number.isSafeInteger(f.coins+amount),'金币数量超出上限');
             msg='售出'+spec.product+' ×'+qty+'，金币 +'+amount;
             p.stock-=qty;f.coins+=amount;
@@ -344,6 +358,12 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     };
     if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
     switch(a.type){
+        case 'expandBarn':{
+            const level=barnLimit(f);
+            requireRule(a.slot===level&&level>(f.barn??1)&&a.cost===0,'牧舍状态已更新');
+            f.barn=level;
+            return note(f,level===3?'花廊与高棚建好了':'木廊与草窝建好了');
+        }
         case 'enterTasks':return '';
         case 'viewStorage':case 'viewField':taskStep(self,a.type,-1,now);return '';
         case 'claimGrowth':case 'claimHerd':case 'claimDaily':return note(f,claimTask(f,a,now,earn));

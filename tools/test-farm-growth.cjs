@@ -10,7 +10,7 @@ registerHooks({ resolve(id, context, next) {
     return next(id, context);
 } });
 const {
-    act, CROPS, LIVESTOCK, makeFarm, dayOf, farmTasks, husbandry, ranchOpen, ranchQuote,
+    act, CROPS, LIVESTOCK, makeFarm, dayOf, farmTasks, husbandry, ranchOpen, ranchQuote, barnLimit, barnStep,
     penOf, reservedStock, reservedProduct, spareFeed, availableUnlocks, dailyMenu, saleQuote, yieldOf,
 } = require('../assets/scripts/physics-v2/FarmCore.ts');
 const { FarmBook, validFarm } = require('../assets/scripts/physics-v2/FarmBook.ts');
@@ -40,8 +40,13 @@ function deny(f, at, action, message, other) {
 function memory(raw) {
     return {
         raw, fault: '', writes: 0,
-        read(key) { assert.equal(key, 'naiwa.garden.local:save'); return this.raw; },
+        // Auxiliary snapshots are separate keys. Faults and write counts below target the primary only.
+        read(key) {
+            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) return this[key];
+            assert.equal(key, 'naiwa.garden.local:save'); return this.raw;
+        },
         write(key, text) {
+            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) { this[key] = text; return true; }
             assert.equal(key, 'naiwa.garden.local:save');
             this.writes++;
             if (this.fault === 'reject') return false;
@@ -56,6 +61,14 @@ function store(self) {
     data.self = self;
     return memory(JSON.stringify({ formatVersion: 1, namespace: 'naiwa.garden.local', schemaVersion: 1,
         revision: 7, appliedKeys: [], data }));
+}
+function build(f,now) {
+    const slot = barnLimit(f), before = copy(f.ranch), coins = f.coins, tasks = farmTasks(f,now).daily;
+    const request = {type:'expandBarn',slot,cost:0};
+    deny(f,now,{...request,cost:1},/已更新/);
+    play(f,now,request);
+    assert.deepEqual([f.barn,f.ranch,f.coins,farmTasks(f,now).daily],[slot,before,coins,tasks]);
+    deny(f,now,request,/已更新/);
 }
 function oldTasks(id = 8, count = 3, gathered = 0) {
     const f = makeFarm(T);
@@ -72,6 +85,7 @@ function oldRanch(owners, collected, ready = [], stock = []) {
     delete f.seedId;
     f.level = Math.max(5, ...owners.map(i => LIVESTOCK[i].level));
     f.coins = 900;
+    f.barn = Math.max(...owners.map(barnStep));
     f.stock.fill(40);
     const starter = owners.every(i => i < 2);
     const pens = LIVESTOCK.slice(0, starter ? 2 : Math.max(4, 1 + Math.max(...owners))).map((a, i) =>
@@ -224,8 +238,8 @@ test('a first tour plus one hen unlocks both hill animals without bonus feed, da
     play(f, at, mainClaim(f, at));
     assert.equal(at - T, 322 * minute);
     assert.deepEqual([f.level, f.xp, f.coins, f.stock[0]], [7, 105, 202, 10]);
-    assert.deepEqual(f.tasks.tour.route, CROPS.map(c => c.id));
-    assert.deepEqual([f.seeds.slice(6),f.stock.slice(6)], [[0,0],[0,0]]);
+    assert.deepEqual(f.tasks.tour.route, CROPS.slice(0,8).map(c => c.id));
+    assert.deepEqual([f.seeds.slice(6),f.stock.slice(6)], [Array(CROPS.length-6).fill(0),Array(CROPS.length-6).fill(0)]);
     play(f, at, ranch(f, at, 'adopt'));
     // Three leftover seeds plus one paid radish fit beside any long growing crop.
     play(f, at, { type: 'buy', crop: 0, qty: 1, cost: 3 });
@@ -251,6 +265,8 @@ test('a first tour plus one hen unlocks both hill animals without bonus feed, da
     assert.deepEqual([f.ranch.collected, f.tasks.bonusXp, f.tasks.dailyXp], [19,10,0]);
     assert.deepEqual(husbandry(f), { level: 5, xp: 0, need: 22 });
     assert.equal(f.ranch.pens.length, 2);
+    deny(f, now, ranch(f, now, 'adopt', 5), /扩建/);
+    build(f,now);
     deny(f, now, ranch(f, now, 'adopt', 5), /金币不足/);
     play(f, now, { type:'sellExtra', quote:saleQuote(f, now) });
     assert.equal(f.stock[0], 3);
@@ -262,11 +278,11 @@ test('a first tour plus one hen unlocks both hill animals without bonus feed, da
     assert.deepEqual([f.tasks.gems, f.tasks.dailyXp], [0,0]);
 });
 
-test('all eight seed purchases and six actual feed/collect/sell cycles match the documented margins', () => {
+test('all twelve seed purchases and eight actual feed/collect/sell cycles match the documented margins', () => {
     const cropRows = CROPS.map(c => {
         const f = makeFarm(T);
         f.seeds.fill(0);
-        f.level = 7; f.coins = c.cost;
+        f.level = 15; f.coins = c.cost;
         const slot = (3 - c.slot % 3) % 3;
         play(f,T,{type:'buyPlant',slot,crop:c.slot,cost:c.cost});
         const ready = f.plots[slot].end;
@@ -282,9 +298,11 @@ test('all eight seed purchases and six actual feed/collect/sell cycles match the
         ['radish',3,2,4,4,6,5,600],['tomato',6,4,7,7,8,10,400],['corn',11,7,10,10,10,17,204],
         ['strawberry',19,12,16,13,12,29,116],['pumpkin',32,20,28,16,14,48,48],
         ['watermelon',48,32,48,19,16,80,20],['wheat',23,14,18,14,13,33,99],['potato',29,18,25,15,14,43,57.33],
+        ['sunflower',38,25,37,17,15,62,31],['grape',41,28,42,18,16,71,23.67],
+        ['pineapple',56,38,57,21,19,96,16],['hami-melon',64,44,64,22,20,112,14],
     ]);
     const penRows = LIVESTOCK.map(a => {
-        const i = a.slot, f = oldRanch(i ? [0,i] : [0],24);
+        const i = a.slot, f = oldRanch(i ? [0,i] : [0],Math.max(24,a.herd**2-1));
         f.stock = reservedStock(f,T);
         const held = f.stock[a.feed], gold = f.coins;
         f.stock[a.feed]++;
@@ -302,12 +320,13 @@ test('all eight seed purchases and six actual feed/collect/sell cycles match the
     assert.deepEqual(penRows,[
         ['hen','egg',18,5,300,4],['cow','milk',65,11,220,6],['duck','duck-egg',95,8,240,12],
         ['sheep','wool',160,20,240,8],['angora-rabbit','rabbit-fiber',225,25,187.5,9],
-        ['goat','goat-milk',340,34,170,10],
+        ['goat','goat-milk',340,34,170,10],['bee','honey',450,45,150,10],
+        ['alpaca','alpaca-fiber',620,58,139.2,11],
     ]);
 });
 
 test('hill rank gates grant purchase eligibility without gifting seeds or animals', () => {
-    for (const [slot, level, required] of [[4, 5, 15], [5, 6, 24]]) {
+    for (const [slot, level, required] of [[4, 5, 15], [5, 6, 24], [6, 8, 35], [7, 6, 63]]) {
         const spec = LIVESTOCK[slot];
         const lower = oldRanch([0], required);
         lower.level = level - 1;
@@ -321,6 +340,9 @@ test('hill rank gates grant purchase eligibility without gifting seeds or animal
         assert.equal(availableUnlocks(ready).some(u => u.id === spec.id), true);
         assert.deepEqual(penOf(ready, slot), {owned:false,stock:0,readyAt:0});
         assert.deepEqual(ready, before);
+        deny(ready,T,ranch(ready,T,'adopt',slot),/扩建/);
+        build(ready,T);
+        assert.equal(ready.barn,barnStep(slot));
         ready.coins = spec.cost - 1;
         deny(ready, T, ranch(ready, T, 'adopt', slot), /金币不足/);
         ready.coins++;
@@ -332,7 +354,7 @@ test('hill rank gates grant purchase eligibility without gifting seeds or animal
         broken.ranch.collected--;
         assert.equal(validFarm(broken), false);
     }
-    for (const slot of [6,7]) {
+    for (const slot of [6,7,8,9,10,11]) {
         const f = makeFarm(T), c = CROPS[slot];
         const request = { type:'buy', crop:slot, qty:1, cost:c.cost };
         f.level = c.level - 1;
@@ -404,6 +426,7 @@ for (const a of LIVESTOCK) {
         const slot = a.slot, f = oldRanch([0, 1, 2, 3], Math.max(8, a.herd ** 2 - 1));
         if (slot >= 4) {
             f.level = a.level;
+            build(f,T);
             play(f, T, ranch(f, T, 'adopt', slot));
         }
         const other = makeFarm(T);
@@ -647,6 +670,7 @@ for (const fault of ['reject','uncertain']) {
     test('four active pens → goat first → wheat → milk → reward → reboot → next day after ' + fault, () => {
         const old = oldRanch([0,1,2,3],24,[1,3,2,5].map(n => T+n*minute),[1,2,3,4]);
         old.level = 6;
+        delete old.barn; // actual pre-1.1.18 field layout
         old.seeds.length = old.stock.length = 6;
         assert.equal(spareFeed(old,5,T),0);
         const p = store(old), original = p.raw;
@@ -736,6 +760,7 @@ for (const fault of ['reject','uncertain']) {
 
 test('only tomorrow can target a newly adopted goat, including adoption as the first action of today', () => {
     const f = oldRanch([0],24);
+    f.barn=2;
     f.stock.fill(0);
     f.stock[6] = 1;
     f.level = 6;
@@ -824,3 +849,125 @@ for (const spec of LIVESTOCK) {
         }
     });
 }
+
+test('natural progression from 6 starter beds through both extensions to honey and alpaca fleece',()=>{
+    const f=makeFarm(T);
+    let now=tour(f,12);
+    play(f,now,mainClaim(f,now));
+    const minuteAt=()=>(now-T)/minute;
+    const report=(kind)=>console.log('farm',kind,minuteAt(),'min',f.level,husbandry(f).level,'gold',f.coins);
+    const run=(type,slot)=>play(f,now,ranch(f,now,type,slot));
+    const sow=(crop,from,qty)=>{
+        const missing=qty-f.seeds[crop];
+        if(missing>0)play(f,now,{type:'buy',crop,qty:missing,cost:missing*CROPS[crop].cost});
+        for(let i=0;i<qty;i++)play(f,now,{type:'plant',crop,slot:from+i});
+    };
+    const harvest=(n)=>{for(let slot=0;slot<n;slot++)play(f,now,{type:'harvest',slot});};
+    const sell=(i,qty)=>play(f,now,{...ranch(f,now,'sellProduct',i),qty,cost:qty*LIVESTOCK[i].sell});
+    const daily=farmTasks(f,now).daily;
+    report('first-tour');
+    assert.equal(f.barn,1);
+    run('adopt',0);
+    for(let crop=1;crop<6;crop++)play(f,now,{type:'sellExtra',crop,quote:saleQuote(f,now)});
+    sow(0,0,6);
+    now+=CROPS[0].time*1000;
+    harvest(6);
+    assert.equal(f.level,8);
+    sow(8,4,1);sow(6,5,1);
+    const flowerAt=f.plots[4].end;
+    assert.equal(flowerAt-now,120*minute);
+    const reached=[];
+    while(husbandry(f).level<8){
+        if(!spareFeed(f,0,now)){
+            sow(0,0,4);
+            now+=CROPS[0].time*1000;
+            harvest(4);
+        }
+        const prior=husbandry(f).level;
+        run('feedAnimal',0);
+        now=penOf(f,0).readyAt;
+        run('collectAnimal',0);
+        for(const kind of ['feedAnimal','collectAnimal']){
+            const task=herd(f,now,0,kind);
+            if(task.count===task.goal)play(f,now,claim('claimHerd',task,now));
+        }
+        const rank=husbandry(f).level;
+        if(rank>prior)reached.push([rank,f.ranch.collected]);
+        if(barnLimit(f)>f.barn){
+            assert.ok(f.plots[4].end>now,'both extensions during first sunflower');
+            build(f,now);report('barn-'+f.barn);
+            assert.ok(!penOf(f,6).owned&&!penOf(f,7).owned);
+        }
+        assert.ok(f.ranch.collected<=63);
+    }
+    console.log('farm husbandry by hen only',JSON.stringify(reached));
+    assert.equal(f.barn,3);
+    assert.equal(f.tasks.dailyXp,0);
+    assert.equal(f.tasks.gems,0);
+    assert.deepEqual(farmTasks(f,now).daily,daily);
+    sell(0,penOf(f,0).stock);
+    play(f,now,{type:'sellExtra',crop:0,quote:saleQuote(f,now)});
+    report('ready-to-adopt');
+    run('adopt',6);run('adopt',7);report('both-adopted');
+    assert.deepEqual(farmTasks(f,now).daily,daily);
+    assert.deepEqual(f.ranch.pens.map(p=>p.owned),[true,false,false,false,false,false,true,true]);
+    deny(f,now,ranch(f,now,'feedAnimal',6),/向日葵/);
+    play(f,now,{type:'harvest',slot:5});
+    run('feedAnimal',7);
+    now=penOf(f,7).readyAt;
+    run('collectAnimal',7);report('first-fleece');
+    assert.ok(now<flowerAt);
+    now=flowerAt;
+    play(f,now,{type:'harvest',slot:4});
+    assert.match(run('feedAnimal',6),/摆花/);
+    now=penOf(f,6).readyAt;
+    assert.match(run('collectAnimal',6),/蜂蜜/);report('first-honey');
+    assert.equal(now,T+460.5*minute);
+    assert.deepEqual(farmTasks(f,now).daily,daily);
+    assert.deepEqual([penOf(f,6).stock,penOf(f,7).stock],[1,1]);
+    assert.equal(f.tasks.gems,0);
+    assert.ok(f.coins>=0);
+    const reopened=new FarmBook(store(f),now);
+    assert.deepEqual(reopened.data.self,f);
+});
+
+test('all eight warehouse products support partial sales, stale/invalid amount protection and separate crop sales',()=>{
+    const f=oldRanch(LIVESTOCK.map(a=>a.slot),63,[],LIVESTOCK.map(()=>5));
+    const pens=copy(f.ranch.pens);
+    play(f,T,{type:'sellAll',quote:saleQuote(f,T)});
+    assert.deepEqual(f.ranch.pens,pens);
+    for(const a of LIVESTOCK){
+        const i=a.slot,quote={...ranch(f,T,'sellProduct',i),qty:2,cost:2*a.sell};
+        const balance=f.coins;
+        for(const qty of [0,1.5,-1,6]){
+            deny(f,T,{...quote,qty,cost:a.sell*qty},/更新/);
+        }
+        deny(f,T,{...quote,cost:a.sell},/更新/);
+        deny(f,nextDay,quote,/更新/);
+        play(f,T,quote);
+        assert.equal(f.coins,balance+2*a.sell);
+        assert.equal(penOf(f,i).stock,3);
+        deny(f,T,quote,/更新/);
+        play(f,T,{...ranch(f,T,'sellProduct',i),qty:3,cost:3*a.sell});
+        assert.equal(f.coins,balance+5*a.sell);
+        deny(f,T,{...ranch(f,T,'sellProduct',i),qty:1,cost:a.sell},/更新/);
+    }
+});
+
+for(const fault of ['reject','uncertain'])test('free expansion survives '+fault+' once without a new daily draw',()=>{
+    const f=oldRanch([0],63);f.level=8;
+    const p=store(f);
+    const b=new FarmBook(p,T);
+    const request={type:'expandBarn',slot:3,cost:0};
+    const daily=farmTasks(f,T).daily;
+    p.fault=fault;b.play(request,T);assert.equal(b.issue,'save-failed');
+    p.fault='';b.retry();assert.equal(b.issue,undefined);
+    const before=p.raw, restored=new FarmBook(p,T);
+    assert.equal(JSON.parse(before).revision,8);
+    assert.equal(restored.data.self.barn,3);
+    assert.equal(restored.data.self.coins,f.coins);
+    assert.deepEqual(restored.data.self.ranch,f.ranch);
+    assert.deepEqual(farmTasks(restored.data.self,T).daily,daily);
+    assert.match(restored.play(request,T),/已更新/);
+    assert.equal(p.raw,before);
+});

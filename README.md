@@ -1,6 +1,6 @@
-# 合成奶家军 1.1.17
+# 合成奶家军 1.1.18
 
-本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.17。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
+本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.18。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
 
 ~~~powershell
 git clone https://github.com/YongyuanChen-forever/naiwa-merge.git naiwa-1.1.8
@@ -10,10 +10,16 @@ Set-Location -LiteralPath .\naiwa-1.1.8
 在 Windows 工程根目录运行以下命令。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-17-final
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-18
 ~~~
 
-可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-17-final。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
+可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-18。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
+
+## 1.1.18 新版入口
+
+[本版验收与复测](docs/barn-1.1.18.md) · [存档兼容和恢复](docs/compat-1.1.18.md) · [分享](docs/share-1.1.18.md) · [平板触摸](docs/tablet-1.1.18.md) · [经济与成长](docs/economy-1.1.18.md) · [美术清单](docs/barn-art-1.1.18.md)
+
+普通体验包可能接触真实进度。历史版本回读、写入故障和时间调整使用临时存储或有橙色「测试档 · 调试」标识的专用构建。遇到旧客户端报错，请保留原数据，更新到兼容版本后再进入农场。
 
 ## 代码和验证
 
@@ -24,7 +30,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 
 ## 奶家农场
 
-本版有 8 种作物和 6 种动物。商店点麦穗翻到第二页，种植 6 级开放小麦，7 级开放土豆。买种只进背包。点空地后选择缺货的种子，需要确认金额才会购买一粒并播种。当前种植成长路线保持到本轮结束，下一轮再纳入已开放的新品。
+本版有 12 种作物和 8 种动物。商店翻到第二页，种植 6、7、8、10、12、15 级依次开放小麦、土豆、向日葵、葡萄、菠萝、哈密瓜。买种只进背包。点空地后选择缺货的种子，需要确认金额才会购买一粒并播种。当前种植成长路线保持到本轮结束，下一轮再纳入已开放的新品。
 
 在地图进入「奶家农场」。斜向九宫格与扩展田地均直接点地操作。空地选种后可以续种或换种，点草地或移镜收起选择。有水滴就点苗浇水，有虫草时点图标选择照料。点已浇水的幼苗可看到肥料袋。点「施肥 ×1」用一袋，长按幼苗可预览加速效果。没有肥料时只打开补货页。点熟果直接收获。连续播种、浇水、收获时按剩余目标提供全田快捷操作。
 
@@ -32,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 
 商店分为「种子农具」和「牧场动物」。前者可以买种子、肥料和奶狗守田服务。单块缺种需确认买入并播种，批量补种先补差额，再由玩家点全田播种。仓库优先出售订单、野餐和今日餐单预留之外的存量。
 
-仓库分别展示肥料、蔬果和牧产，存在预留时显示可卖量或预留状态。点小桥或路牌跟着奶蛙走进后山。后山牧场四栏同屏，点花语山坡路牌可到兔窝与山羊棚，桥边路牌出现勾时有牧产待收。进入「商店 → 牧场动物」可在鸡舍牛棚、鸭塘羊圈、花语山坡之间切换。每种限一只，点动物或木牌喂养、收取。只喂订单、餐单和野餐预留以外的蔬果。缺粮时点饲料图定位田地。种好或收获后，点左上动物头像回原牧区。找饲料、切区、预览均不自动花钱或收获。
+仓库分别展示肥料、蔬果和牧产。点小桥或路牌跟着奶蛙走进牧舍，按栏边的放大镜查看，平移镜头，点空白回到全景。达到资格后可预览并免费扩建。木廊和草窝可住长毛兔和山羊，花廊和高棚可养蜜蜂和羊驼。领养单独确认，点动物或气泡喂养、摆花、收取。饲料只使用扣除预留后的余量。缺粮时可定位田地，收获后点左上动物头像返回。
 
 | 动物 | 种植等级 | 畜牧等级 | 领养价 | 每次喂食 | 产出 | 出售价 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -42,12 +48,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 | 绵羊 | 3 | 3 | 160 金币 | 1 个草莓 | 5 分钟后 1 份羊毛 | 32 金币 |
 | 长毛兔 | 5 | 4 | 225 金币 | 1 个萝卜 | 8 分钟后 1 团兔绒 | 27 金币 |
 | 山羊 | 6 | 5 | 340 金币 | 1 份小麦 | 12 分钟后 1 瓶羊奶 | 48 金币 |
+| 蜜蜂 | 8 | 6 | 450 金币 | 1 朵向日葵 | 18 分钟后 1 罐蜂蜜 | 70 金币 |
+| 羊驼 | 6 | 8 | 620 金币 | 1 份小麦 | 25 分钟后 1 团羊驼绒 | 72 金币 |
 
-点等级条查看农牧成长。种植继承旧进度。畜牧每收一份牧产加 2 点，领取畜牧成长或畜牧每日奖励各加 1 点。累计 6 / 16 / 30 / 48 点升到 2 / 3 / 4 / 5 级。每只动物的投喂和收取进度分别累积。点「去做」可定位动物或缺少的饲料，领养和喂食需确认。离线按本地时间计算，每次喂食生产一份，收取后才能再喂。点牧场底部货架，确认后卖出该品种未预留的存货。蔬果出售不包含牧产。仓库可直达对应牧区。未启用联网牧场。
+点等级条查看农牧成长。种植继承旧进度。畜牧每收一份牧产加 2 点，领取畜牧成长或畜牧每日奖励各加 1 点。累计 6 / 16 / 30 / 48 点升到 2 / 3 / 4 / 5 级。每只动物的投喂和收取进度分别累积。点「去做」可定位动物或缺少的饲料，领养和喂食需确认。离线按本地时间计算，每次喂食生产一份，收取后才能再喂。点「仓库 → 牧产」，按品种选数量确认出售。点预留标记直达餐单。蔬果出售不包含牧产。未启用联网牧场。
 
-有鸡或牛后每日增加一道可选菜，包含番茄炒蛋、玉米牛奶羹或奶香蒸蛋。接单后锁定菜品和所需牧产，点缺少的蛋奶可直达对应牧区。库存同时被多份订单占用且不够分配时，先核对缺口再决定是否交付。
+有鸡或牛后每日增加一道可选菜，包含番茄炒蛋、玉米牛奶羹或奶香蒸蛋。接单后锁定菜品和所需牧产，点缺少的蛋奶可直达对应动物。库存同时被多份订单占用且不够分配时，先核对缺口再决定是否交付。
 
-点「今日餐单」可在接单前查看食材状态。接单后，点缺少的食材会定位到可收获或快成熟的田。未种植时可选空地，满田时先指向最早成熟的地块。野餐篮也沿用这条路径。定位不会自动播种、收获、买种或交付。
+点「任务 → 餐单」可在接单前查看食材状态。接单后，点缺少的食材会定位到可收获或快成熟的田。未种植时可选空地，满田时先指向最早成熟的地块。野餐篮也沿用这条路径。定位不会自动播种、收获、买种或交付。
 
 交餐成功后，今天做好的菜会摆上河畔的桌布。点餐桌或「和伙伴打招呼」可以重看回应。奖励只在成功交餐时入账。次日北京时间零点更新餐单。
 
@@ -63,15 +71,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 node tools/test-source.cjs
 node --test tools/test-farm-current.cjs
 node --test tools/test-farm-growth.cjs tools/test-farm-draw.cjs tools/test-farm-catalog.cjs tools/test-farm-shelves.cjs
-node --test tools/farm-lab/test.cjs
+node --test tools/farm-lab/test.cjs tools/test-naiwa-share.cjs tools/test-farm-compat.cjs
 node tools/farm-foley.cjs
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target web-mobile -OutputName farm-web
 node tools/test-farm-touch.cjs build/farm-web
 node tools/test-farm-arrival.cjs build/farm-web
-node tools/farm-lab/check-build.cjs release build/farm-web build/wechatgame-naiwa-1-1-17-final
+node tools/test-farm-recovery.cjs build/farm-web
+node tools/test-farm-legacy-goat.cjs build/farm-web
+node tools/test-farm-tablet.cjs build/farm-web
+node tools/farm-lab/touch.cjs build/farm-web --release-share
+node tools/farm-lab/check-build.cjs release build/farm-web build/wechatgame-naiwa-1-1-18
 ~~~
 
-音效检查需要 FFmpeg。默认解码九个农场操作音效并按运行增益检查电平。只有显式运行 `node --test tools/farm-lab/test.cjs
-node tools/farm-foley.cjs --write` 才重建这些音效。
+音效检查需要 FFmpeg。默认解码九个农场操作音效并按运行增益检查电平。只有显式运行 `node tools/farm-foley.cjs --write` 才重建这些音效。
 
 触摸测试需要 V2_PLAYWRIGHT 指向本机 Playwright 模块，V2_CHROME 指向 Chrome 可执行文件。脚本在临时浏览器上下文中实际触摸 Web 构建，另用模拟胶囊和安全区尺寸核对可操作范围。微信开发者工具和真机结果单独记录。微信构建沿用上方命令，村庄、野餐、后山牧场和动物图集均从 naiwa-orchard 分包加载并在打包期间检查。见[1.1.17 调试中心、牧区与扩容指南](docs/hill-1.1.17.md)、[经济和旧档对照](docs/economy-1.1.17.md)、[1.1.16 农牧双线成长和扩充指南](docs/growth-1.1.16.md)、[1.1.15 任务、牧场和河畔小院](docs/valley-1.1.15.md)及[1.1.14 农牧成长](docs/pasture-1.1.14.md)。

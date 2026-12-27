@@ -1,7 +1,7 @@
 import {ORIGINAL_CROPS} from './FarmCatalog';
 import kit from '../../vendor/wechat-minigame-kit/src/store.js';
 import type {StoragePort,SaveStore} from '../../vendor/wechat-minigame-kit/src/store.js';
-import {act,type Action,makeFarm,cropAt,type Farm,CROPS,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
+import {act,type Action,makeFarm,cropAt,type Farm,CROPS,LIVESTOCK,migrateBarn,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
     INITIAL_FIELDS,MAX_FIELDS,areaLevel,validRanch,validTasks,enterTasks,taskDate} from './FarmCore';
 
 export const LOCALS=['奶兔','奶狗','奶蛙'];
@@ -57,6 +57,7 @@ function teaAction(v:Village,a:Action & {round?:number},now:number,target:number
 export function validFarm(x:unknown):x is Farm{
     const f=x as Farm;
     return !!f&&[f.level,f.xp,f.coins,f.dogUntil,f.bags,f.orders,f.picked,f.visits].every(natural)&&f.level>0&&
+        (f.barn===undefined||natural(f.barn)&&f.barn>=1&&f.barn<=3)&&
         (f.seedId===undefined||natural(f.seedId))&&Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&validTasks(f)&&
         [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length>=ORIGINAL_CROPS.length&&ar.length<=CROPS.length&&ar.every(natural))&&
         f.seeds.length===f.stock.length&&
@@ -102,27 +103,125 @@ function tendHomes(v:Village,now:number,viewing:number,commit:boolean){
     }
     return false;
 }
+const namespace='naiwa.garden.local';
+const primary=namespace+':save',checkpoint=namespace+':before-118',quarantine=namespace+':damaged-118';
+const farms=(v:Village)=>[v.self,...v.homes];
+function checked(raw:unknown):Village{
+    const v=raw as Village;
+    if(!v||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
+        v.homes.length!==LOCALS.length||!v.homes.every(validFarm)||!validTea(v))throw Error('本地农场存档异常');
+    // The store supplies a private copy. A preview alone never writes a migration.
+    for(const farm of farms(v)){
+        while(farm.stock.length<CROPS.length){farm.seeds.push(0);farm.stock.push(0);}
+        migrateBarn(farm);
+    }
+    return v;
+}
+function preserve(storage:StoragePort,key:string,raw:string){
+    const existing=storage.read(key);
+    if(existing!==undefined&&existing!==null&&existing!=='')return existing===raw;
+    return storage.write(key,raw)===true&&storage.read(key)===raw;
+}
+// Invalid JSON may be recovered after confirmation. An unknown version or namespace
+// must not offer replacement, even if a compatible older checkpoint happens to exist.
+function recoverable(raw:string){
+    let e:{namespace?:unknown;formatVersion?:unknown;schemaVersion?:unknown;data?:Village}|null;
+    try{ e=JSON.parse(raw); }catch{return true;}
+    if(!e||e.namespace!==namespace||e.schemaVersion!==1||e.formatVersion!==1)return false;
+    const v=e.data;
+    if(!v||!Array.isArray(v.homes)||v.homes.length>LOCALS.length)return false;
+    return farms(v).every(f=>!f||(
+        (f.tasks===undefined||f.tasks?.version===1||f.tasks?.version===2)&&
+        (f.ranch===undefined||f.ranch?.version===1||f.ranch?.version===2)&&
+        (f.barn===undefined||natural(f.barn)&&f.barn<=3)&&
+        !(f.stock?.length>CROPS.length||f.seeds?.length>CROPS.length||
+          (f.ranch?.pens?.length??0)>LIVESTOCK.length||f.plots?.length>MAX_FIELDS)));
+}
 export class FarmBook {
     private store:SaveStore<Village>;
+    private storage:StoragePort;
+    private observed?:string|null;
+    private missing=false;
+    private before?:string;
+    private backupFailed=false;
+    private recovery?:{damaged:string|undefined|null;original:string;replacement:string};
     data:Village;
     constructor(storage:StoragePort,now:number){
+        this.storage=storage;
         const initial=()=>({self:makeFarm(now),homes:LOCALS.map((_,i)=>neighbor(i,now)),season:now,visit:now});
-        // Preserve two-pen saves on read. The first duck or sheep joins in the same
-        // write that expands the pens. Stale readers are blocked by the revision check.
-        this.store=kit.createSaveStore<Village>({storage,namespace:'naiwa.garden.local',schemaVersion:1,initial,
-            validate:raw=>{
-                const v=raw as Village;
-                if(!v||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
-                    v.homes.length!==LOCALS.length||!v.homes.every(validFarm)||!validTea(v))throw Error('本地农场存档异常');
-                // This is the store's validated copy. Never overwrite damaged or newer saves.
-                for(const farm of [v.self,...v.homes])while(farm.stock.length<CROPS.length){
-                    farm.seeds.push(0);farm.stock.push(0);
+        const guarded:StoragePort={
+            read:key=>{
+                this.missing=false;
+                const raw=storage.read(key);
+                this.observed=typeof raw==='string'||raw===null?raw:undefined;
+                if(raw===undefined||raw===null||raw===''){
+                    // A partial loss of storage must not initialize a new farm over a known migration.
+                    const backup=storage.read(checkpoint);
+                    if(backup!==undefined&&backup!==null&&backup!==''){
+                        this.missing=true;
+                        throw Error('Missing active farm');
+                    }
                 }
-                return v;
-            }});
+                return raw;
+            },
+            write:(key,text)=>{
+                // The kit has compared its baseline with the primary. Verify the original bytes
+                // independently, then check the primary again across the extra storage calls.
+                if(this.before!==undefined){
+                    this.backupFailed=true;
+                    if(!preserve(storage,checkpoint,this.before))return false;
+                    this.backupFailed=false;
+                    if(storage.read(key)!==this.before)return false;
+                }
+                return storage.write(key,text);
+            },
+        };
+        this.store=kit.createSaveStore<Village>({storage:guarded,namespace,schemaVersion:1,initial,validate:checked});
         this.data=this.store.load().snapshot?.data??initial();
+        this.afterLoad();
     }
-    get issue(){return this.store.getIssue()?.code;}
+    private afterLoad(){
+        this.before=undefined;
+        this.recovery=undefined;
+        const raw=this.observed;
+        if(raw&&!this.issue){
+            // The primary has already passed both envelope and village validation.
+            const v=JSON.parse(raw).data as Village;
+            if(farms(v).some(f=>f.barn===undefined))this.before=raw;
+        }else if(this.missing||this.issue==='invalid-save'&&raw&&recoverable(raw)){
+            try{
+                const original=this.storage.read(checkpoint);
+                if(typeof original!=='string'||!original)return;
+                const replacement=this.validateBackup(original);
+                if(replacement)this.recovery={damaged:raw,original,replacement};
+            }catch{ /* An inaccessible checkpoint is not a reason to change the primary. */ }
+        }
+    }
+    private validateBackup(raw:string){
+        const safe=kit.createSaveStore<Village>({storage:{read:()=>raw,write:()=>false},namespace,schemaVersion:1,
+            initial:()=>{throw Error('missing checkpoint');},validate:checked});
+        const {snapshot,status}=safe.load();
+        if(status!=='loaded'||!snapshot||snapshot.revision===Number.MAX_SAFE_INTEGER)return;
+        return JSON.stringify({...snapshot,revision:snapshot.revision+1});
+    }
+    get canRestore(){return !!this.recovery;}
+    // Only call after the player chose the checkpoint AND explicitly confirmed the rollback.
+    restoreBackup(){
+        const r=this.recovery,s=this.storage;
+        if(!r||!this.missing&&this.issue!=='invalid-save')return false;
+        try{
+            if(s.read(primary)!==r.damaged||s.read(checkpoint)!==r.original||
+                this.validateBackup(r.original)!==r.replacement||r.damaged&&!preserve(s,quarantine,r.damaged)||
+                s.read(checkpoint)!==r.original||s.read(primary)!==r.damaged)return false;
+            try{s.write(primary,r.replacement);}catch{/* A lost acknowledgement is checked by reloading. */}
+            this.retry();
+            return !this.issue&&this.observed===r.replacement;
+        }catch{return false;}
+    }
+    get issue(){
+        const code=this.store.getIssue()?.code;
+        return code==='save-failed'&&this.backupFailed?'backup-failed':code;
+    }
     get unread(){
         const last=this.data.tea?.events[0];
         return last&&last.at>(this.data.seenAt??0)?last:undefined;
@@ -133,8 +232,11 @@ export class FarmBook {
         this.update(v=>{v.seenAt=event.at;return '';});
     }
     retry(){
+        this.backupFailed=false;
         const result=this.issue==='conflict'?this.store.discardPendingAndReload():this.store.retry();
         if(result.snapshot)this.data=result.snapshot.data;
+        if(result.status==='committed')this.before=undefined;
+        else if(!result.snapshot||!result.issue)this.afterLoad();
     }
     private update(fn:(v:Village)=>string){
         const snap=this.store.getSnapshot();
@@ -145,6 +247,7 @@ export class FarmBook {
             v.self.ticket??=order(v.self);v.self.picnic??=0;
             msg=fn(v);return {status:'garden',state:v,changed:true};
         });
+        if(r.status==='committed')this.before=undefined;
         if(r.snapshot&&r.snapshot.revision!==snap.revision)this.data=r.snapshot.data;
         return r.issue?.message||msg;
     }

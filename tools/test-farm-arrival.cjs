@@ -8,19 +8,24 @@ assert(process.argv[2] && V2_PLAYWRIGHT && V2_CHROME,
     'Set V2_PLAYWRIGHT and V2_CHROME, then run node tools/test-farm-arrival.cjs <Web directory> [--baseline]');
 const root = fs.realpathSync(process.argv[2]);
 const baseline = process.argv.includes('--baseline');
-const uuid = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../assets/naiwa-orchard/milk-valley.jpg.meta'), 'utf8')).uuid;
-const atlas = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../assets/naiwa-orchard/barn-friends.png.meta'), 'utf8')).uuid;
+const runtime=fs.readFileSync(path.join(root,'assets/main/index.js'),'utf8');
+const barn=runtime.includes('big-barn'), hilly=runtime.includes('bloom-friends');
 const resourceId = file => JSON.parse(fs.readFileSync(path.resolve(__dirname,'../assets/naiwa-orchard/'+file+'.meta'),'utf8')).uuid;
-const stockArt=resourceId('hill-harvest.png'),newAnimals=resourceId('bloom-friends.png');
+const uuid=resourceId('milk-valley.jpg');
+const fieldAssets={harvest:'hill-harvest.png',summer:'summer-harvest.png'};
+const herdAssets={pasture:'barn-friends.png',bloom:'bloom-friends.png',hill:'hill-friends.png',
+    meadow:'meadow-friends.png',wings:'barn-wings.png',barn:'big-barn.jpg'};
+const lateTextures=Object.values(herdAssets).map(resourceId);
 const origin = 'http://127.0.0.1:8080';
 
 async function measure(browser, scenario) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
         isMobile: true, hasTouch: true, serviceWorkers: 'block' });
     const gate = Promise.withResolvers(), errors = [];
-    const fieldFail=scenario==='harvest',herdFail=['pasture','bloom'].includes(scenario);
+    const fieldFail=Object.hasOwn(fieldAssets,scenario),herdFail=Object.hasOwn(herdAssets,scenario);
+    let entered=false;const early=[];
     let requests = 0, failedLoads=0, fail = scenario === 'retry', blockAtlas = herdFail||fieldFail;
-    const target=fieldFail?stockArt:scenario==='bloom'?newAnimals:atlas;
+    const target=blockAtlas?resourceId(fieldAssets[scenario]??herdAssets[scenario]):null;
     try {
         const page = await context.newPage();
         page.on('pageerror', error => errors.push(error.message));
@@ -34,7 +39,9 @@ async function measure(browser, scenario) {
                 errors.push('Missing local file ' + url.pathname);
                 return route.fulfill({ status: 404 });
             }
-            if (blockAtlas && path.basename(file).startsWith(target) && file.endsWith('.png')) {
+            const image=/\.(?:png|jpg)$/.test(file), name=path.basename(file);
+            if(!entered&&image&&lateTextures.some(id=>name.startsWith(id)))early.push(name);
+            if (blockAtlas && name.startsWith(target) && image) {
                 failedLoads++;return route.abort('failed');
             }
             if (path.basename(file).startsWith(uuid) && file.endsWith('.jpg')) {
@@ -92,6 +99,8 @@ async function measure(browser, scenario) {
         }
         // Give both builds the same short dwell on the menu for the ordinary entry comparison.
         if (scenario === 'warm') await page.waitForFunction(() => performance.now() - menuTime >= 350);
+        if(barn)assert.deepEqual(early,[],'farm preloading must not load ranch textures on the world map');
+        entered=true;
         await enter();
         if (fieldFail) {
             await page.waitForFunction(()=>!maps.farmWaiting && action()==='点此重试');
@@ -100,9 +109,11 @@ async function measure(browser, scenario) {
             await capture('retry');
             blockAtlas=false;await enter();
             await page.waitForFunction(()=>maps.farm?.scene.ready);
+            await page.waitForFunction(()=>arrival.readyMs!==null);
             assert.equal(await page.evaluate(()=>arrival.incomplete),0);
             assert.deepEqual(errors,[]);
-            console.log('PASS harvest: blocked harvest atlas, no save, manual retry');
+            await capture('restored');
+            console.log('PASS '+scenario+': blocked harvest atlas, no save, manual retry');
             return;
         }
         if (herdFail) {
@@ -115,10 +126,16 @@ async function measure(browser, scenario) {
             assert.ok(!await page.evaluate(() => maps.farm.buttons.some(b => b.id.startsWith('ranch-pen'))));
             await tap(-70, 150);
             blockAtlas = false;
-            await tap(0, 0);
-            await page.waitForFunction(() => maps.farm.buttons.some(b => b.id === 'ranch-locked'));
+            await tap(...await page.evaluate(()=>{
+                const b=maps.farm.buttons.find(b=>b.id==='ranch-retry');
+                if(!b)throw Error('touch outside retry target changed the scene');
+                return [b.x,b.y];
+            }));
+            // 1.1.15 predates the strawberry gate. Its first visit must show pens.
+            const gated=!runtime.includes('1.1.15');
+            await page.waitForFunction(id=>maps.farm.buttons.some(b=>b.id===id),gated?'ranch-locked':'ranch-pen-0');
             await capture('restored');
-            assert.ok(!await page.evaluate(() => maps.farm.buttons.some(b => b.id.startsWith('ranch-pen'))));
+            assert.equal(await page.evaluate(()=>maps.farm.buttons.some(b=>b.id.startsWith('ranch-pen'))),!gated);
             assert.deepEqual(await read(), before);
             assert.deepEqual(errors, []);
             assert.ok(failedLoads>0);console.log('PASS '+scenario+': missing atlas, no pen action, manual retry, unchanged save');
@@ -187,7 +204,11 @@ async function measure(browser, scenario) {
 async function main() {
     const browser = await require(V2_PLAYWRIGHT).chromium.launch({ executablePath: V2_CHROME, headless: true, args: ['--mute-audio'] });
     try {
-        for (const scenario of baseline ? ['warm', 'slow'] : ['warm', 'slow', 'switch', 'cancel', 'retry', 'pasture', 'bloom', 'harvest']) await measure(browser, scenario);
+        const scenarios = ['warm','slow','switch','cancel','retry','pasture'];
+        if(hilly)scenarios.push('bloom','harvest');
+        if(barn)scenarios.push('summer','hill','meadow','wings','barn');
+        if(V2_ARRIVAL_SHOTS)fs.mkdirSync(V2_ARRIVAL_SHOTS,{recursive:true});
+        for(const scenario of baseline?['warm','slow']:scenarios) await measure(browser,scenario);
     } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

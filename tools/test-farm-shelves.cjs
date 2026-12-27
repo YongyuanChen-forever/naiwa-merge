@@ -12,20 +12,14 @@ const source = resolve(__dirname, '../assets/scripts/physics-v2');
 // Preserve the 1.1.16 six/four fixture and exercise its original 12/8 shelves.
 const fixture=process.env.NAIWA_SHELF_CASE;
 const future=fixture==='future';
-const extended = fixture?(future?[
-    'for (const base of CROP_CONFIG.slice(0,6)) CROP_CONFIG.push({...base,slot:CROP_CONFIG.length,',
+const extended = future?[
+    'for (const base of CROP_CONFIG.slice(0,2)) CROP_CONFIG.push({...base,slot:CROP_CONFIG.length,',
     '  id:"future-"+base.id,name:"新"+base.name,level:9,starter:0});',
-    'for (const base of ANIMAL_CONFIG.slice(0,3)) ANIMAL_CONFIG.push({...base,slot:ANIMAL_CONFIG.length,',
+    'for (const base of ANIMAL_CONFIG.slice(0,1)) ANIMAL_CONFIG.push({...base,slot:ANIMAL_CONFIG.length,',
     '  id:"future-"+base.id,name:"新"+base.name,zone:2,feedId:"future-"+base.feedId,',
     '  productId:"future-"+base.productId,level:9});',
-].join('\n'):''):[
-    'CROP_CONFIG.splice(6);ANIMAL_CONFIG.splice(4);',
-    'for (const base of CROP_CONFIG.slice()) CROP_CONFIG.push({...base,slot:CROP_CONFIG.length,',
-    '   id:"new-"+base.id,name:"新"+base.name,level:9,starter:0});',
-    'for (const base of ANIMAL_CONFIG.slice()) ANIMAL_CONFIG.push({...base,slot:ANIMAL_CONFIG.length,',
-    '   id:"new-"+base.id,name:"新"+base.name,zone:1,feedId:"new-"+base.feedId,',
-    '   productId:"new-"+base.productId,level:9});',
-].join('\n');
+].join('\n'):fixture==='old'?'CROP_CONFIG.splice(8);ANIMAL_CONFIG.splice(6);':
+    fixture==='legacy'?'CROP_CONFIG.splice(6);ANIMAL_CONFIG.splice(4);':'';
 registerHooks({
     resolve(id, context, next) {
         if (id === 'cc') return { shortCircuit: true, url: 'mock:cc' };
@@ -49,15 +43,15 @@ registerHooks({
 const current = name => require(resolve(source, 'Farm'+name+'.ts'));
 const { makeFarm, CROPS, LIVESTOCK, act, validRanch, dayOf } = current('Core');
 const { FarmMarket } = current('Market'), { FarmPanels } = current('Panels');
-const { FarmRanch } = current('Ranch'), { pastures, pens } = current('Pasture');
+const { FarmRanch } = current('Ranch'), { BarnCamera, pens } = current('Pasture');
 const { taskBoard } = current('Tasks');
 const now = Date.UTC(2026,1,1,5);
 function scene() {
     const me = makeFarm(now), rectangles = new Map(), labels = [];
-    me.level = 9;
+    me.level = 15;me.barn=3;
     me.stock.fill(7);
     me.seeds.fill(2);
-    me.ranch = {version:2,revision:180,at:now,collected:25,
+    me.ranch = {version:2,revision:180,at:now,collected:65,
         pens:LIVESTOCK.map(() => ({owned:true,readyAt:0,stock:1}))};
     assert.ok(validRanch(me));
     const g = new Proxy({}, {get:() => () => {}});
@@ -95,7 +89,7 @@ function scene() {
     }
     const ranch=Object.assign(Object.create(FarmRanch.prototype),{
         region:0,shopPage:0,focusSlot:-1,
-        scene:{ready:true,portrait(){},show(){},stopFlights(){},hitCenter:i=>pens[i]},
+        scene:{camera:new BarnCamera(),ready:true,portrait(){},show(){},stopFlights(){},hitCenter:i=>pens[i]},
     });
     return {ui,ranch,me,draw,press,rectangles,labels};
 }
@@ -103,15 +97,15 @@ function scene() {
 if(fixture){
     test('real crops and livestock, grouped browsing '+fixture,()=>{
         const {ui,me,draw,press,rectangles,ranch}=scene();
-        assert.deepEqual([CROPS.length,LIVESTOCK.length,pastures.length],future?[14,9,3]:[8,6,2]);
+        assert.deepEqual([CROPS.length,LIVESTOCK.length],future?[14,9]:fixture==='old'?[8,6]:fixture==='legacy'?[6,4]:[12,8]);
         const before=structuredClone(me),market=new FarmMarket(),stock=new FarmPanels();
         const last=CROPS.length-1, shelf=Math.floor(last/6);
         const shop=()=>draw(()=>market.shop(ui));
         shop();
         for(let i=1;i<=shelf;i++){press('market-page-'+i);shop();}
         const [a,b]=[last-1,last].map(i=>rectangles.get('market-crop-'+i));
-        assert.equal(a.x,-b.x);
-        assert.ok(a.w>100&&b.h>120);
+        if(CROPS.length%6)assert.equal(a.x,-b.x);else assert.equal(a.x,0);
+        assert.ok(a.w>100&&b.h>100);
         press('market-crop-'+last);draw(()=>market.drawer(ui));press('market-cancel');
         market.pick(1,last);draw(()=>market.drawer(ui));press('seed-pick-'+last);
         assert.deepEqual(ui.selected,{crop:last,slot:1});
@@ -119,25 +113,25 @@ if(fixture){
         browse();
         for(let i=0;i<shelf;i++){press('stock-next');browse();}
         press('stock-crop-'+last);draw(()=>stock.drawer(ui));press('panel-cancel');
-        browse();press('stock-next-region');browse();
-        for(const i of [4,5]){press('stock-products-'+i);assert.equal(ui.target,i);}
-        for(let i=0;i<pastures.length;i++){
-            draw(()=>ranch.draw(ui));
-            for(const slot of pastures[i].slots)assert.ok(rectangles.has('ranch-action-'+slot));
-            press('pasture-page-'+((i+1)%pastures.length));
+        browse();press('stock-products');browse();
+        for(const i of LIVESTOCK.map(a=>a.slot)){
+            if(i===8){press('stock-herd-next');browse();}
+            press('stock-product-'+i);draw(()=>stock.drawer(ui));press('panel-cancel');browse();
         }
+        draw(()=>ranch.draw(ui));
+        for(const slot of LIVESTOCK.map(a=>a.slot))assert.equal(rectangles.has('ranch-pen-'+slot),slot<8);
         const herd=LIVESTOCK.length-1;
         ranch.focus(herd);draw(()=>market.shop(ui,ranch));press('market-animal-'+herd);
         assert.equal(ui.target,herd);
         const view={herd:true,animal:0},tasks=()=>draw(()=>taskBoard(ui,()=>{},()=>{},view));
         tasks();
-        for(let i=0;i<Math.floor(herd/3);i++){press('task-next-group');tasks();}
+        for(let i=0;i<Math.floor(herd/(LIVESTOCK.length>4?3:4));i++){press('task-next-group');tasks();}
         press('task-animal-'+herd);assert.equal(view.animal,herd);
-        press('task-next-group');assert.equal(view.animal,0);
+        press(LIVESTOCK.length>4?'task-next-group':'task-animal-0');assert.equal(view.animal,0);
         assert.deepEqual(me,before);
     });
 }else{
-for(const fixture of ['current','future'])test('independent '+fixture+' shelf fixture',()=>{
+for(const fixture of ['legacy','old','current','future'])test('independent '+fixture+' shelf fixture',()=>{
     const env={...process.env,NAIWA_SHELF_CASE:fixture};
     delete env.NODE_TEST_CONTEXT;
     const r=require('node:child_process').spawnSync(process.execPath,[__filename],{env,encoding:'utf8'});
@@ -165,7 +159,7 @@ test('seed shop and planting drawer keep six full-size packets per page',()=>{
     assert.deepEqual(me,before);
     me.level=8;
     shop();press('market-crop-10');
-    assert.match(ui.tipText,/9 级/);
+    assert.match(ui.tipText,/12 级/);
     assert.ok(!market.open);
 });
 
@@ -177,8 +171,16 @@ test('warehouse covers every basket and zone, including the total-value confirma
     browse();press('stock-next');browse();
     assert.ok(!rectangles.has('stock-crop-0'));
     press('stock-crop-11');detail();press('panel-cancel');
-    browse();press('stock-next-region');browse();
-    press('stock-products-6');assert.equal(ui.target,6);
+    browse();press('stock-products');browse();
+    for(const i of LIVESTOCK.map(a=>a.slot)){
+        const entry=press('stock-product-'+i);detail();
+        for(const name of ['product-sell','product-less','product-more','product-max']){
+            const b=rectangles.get(name);
+            if(b)assert.ok(Math.abs(b.y-entry.y)>(b.h+entry.h)/2,name+' clear of slot '+i);
+        }
+        press('panel-cancel');browse();
+    }
+    press('stock-fruit');browse();
     press('stock-all');detail();
     press('sale-next');detail();
     assert.ok(labels.some(s=>s.includes(CROPS[11].name)));
@@ -191,18 +193,17 @@ test('warehouse covers every basket and zone, including the total-value confirma
 
 test('new pasture keeps full-size animals, product hit targets, and matching task slots',()=>{
     const {ui,me,ranch,draw,press,rectangles}=scene();
-    assert.equal(pastures.length,2);
+    assert.ok(!rectangles.has('pasture-page-1'));
     assert.equal(LIVESTOCK.length,8);
     const field=()=>draw(()=>ranch.draw(ui)),shop=()=>draw(()=>ranch.market(ui));
     field();
     const width=rectangles.get('ranch-pen-0').w;
-    press('pasture-page-1');field();
-    assert.ok(!rectangles.has('ranch-pen-0'));
-    assert.equal(rectangles.get('ranch-pen-4').w,width);
-    assert.ok(rectangles.has('ranch-action-7')&&rectangles.has('ranch-product-7'));
+    assert.ok(rectangles.has('ranch-pen-0'));
+    assert.ok(rectangles.get('ranch-pen-4').w>=80&&width>=80);
+    assert.ok(rectangles.has('ranch-pen-7')&&!rectangles.has('ranch-product-7'));
     ranch.focus(7);shop();press('market-animal-7');
     assert.equal(ui.target,7);
-    field();press('ranch-action-7');
+    ranch.overview();field();press('ranch-pen-7');
     assert.equal(ranch.offer.i,7);assert.equal(ranch.offer.kind,'feedAnimal');
     const view={herd:true,animal:0};
     const tasks=()=>draw(()=>taskBoard(ui,()=>{},()=>{},view));
@@ -224,7 +225,7 @@ test('locked ranch preview offers a planting shortcut, never a purchase or feedi
     }
     me.tasks.count=3;
     draw(()=>ranch.draw(ui));
-    const trigger=press('ranch-first');
+    const trigger=press('ranch-pen-0');
     draw(()=>ranch.drawer(ui));
     const confirm=rectangles.get('ranch-confirm');
     assert.ok(Math.abs(trigger.y-confirm.y)>(trigger.h+confirm.h)/2);

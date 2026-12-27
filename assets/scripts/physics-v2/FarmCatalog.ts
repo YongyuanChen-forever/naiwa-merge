@@ -18,6 +18,10 @@ export const CROP_CONFIG:CropSpec[]=[
     {id:'watermelon',slot:5,name:'西瓜',time:14400,cost:48,sell:32,xp:48,level:5,color:'#86CB62',art:5,starter:0,growthCoins:19,growthXp:16},
     {id:'wheat',slot:6,name:'小麦',time:1200,cost:23,sell:14,xp:18,level:6,color:'#E9AE39',art:6,starter:0,growthCoins:14,growthXp:13},
     {id:'potato',slot:7,name:'土豆',time:2700,cost:29,sell:18,xp:25,level:7,color:'#CE9659',art:7,starter:0,growthCoins:15,growthXp:14},
+    {id:'sunflower',slot:8,name:'向日葵',time:7200,cost:38,sell:25,xp:37,level:8,color:'#FFA520',art:8,starter:0,growthCoins:17,growthXp:15},
+    {id:'grape',slot:9,name:'葡萄',time:10800,cost:41,sell:28,xp:42,level:10,color:'#A663CC',art:9,starter:0,growthCoins:18,growthXp:16},
+    {id:'pineapple',slot:10,name:'菠萝',time:21600,cost:56,sell:38,xp:57,level:12,color:'#FCC24C',art:10,starter:0,growthCoins:21,growthXp:19},
+    {id:'hami-melon',slot:11,name:'哈密瓜',time:28800,cost:64,sell:44,xp:64,level:15,color:'#F6A44D',art:11,starter:0,growthCoins:22,growthXp:20},
 ];
 export const ANIMAL_CONFIG:AnimalSpec[]=[
     {id:'hen',slot:0,name:'母鸡',productId:'egg',product:'鸡蛋',unit:'枚',collectLabel:'收鸡蛋',level:1,herd:1,cost:18,feedId:'radish',time:60,sell:7,art:0,zone:0},
@@ -26,6 +30,8 @@ export const ANIMAL_CONFIG:AnimalSpec[]=[
     {id:'sheep',slot:3,name:'绵羊',productId:'wool',product:'羊毛',unit:'团',collectLabel:'剪羊毛',level:3,herd:3,cost:160,feedId:'strawberry',time:300,sell:32,art:3,zone:0},
     {id:'angora-rabbit',slot:4,name:'长毛兔',productId:'rabbit-fiber',product:'兔绒',unit:'团',collectLabel:'梳兔绒',level:5,herd:4,cost:225,feedId:'radish',time:480,sell:27,art:4,zone:1},
     {id:'goat',slot:5,name:'山羊',productId:'goat-milk',product:'羊奶',unit:'瓶',collectLabel:'挤羊奶',level:6,herd:5,cost:340,feedId:'wheat',time:720,sell:48,art:5,zone:1},
+    {id:'bee',slot:6,name:'蜜蜂',productId:'honey',product:'蜂蜜',unit:'罐',collectLabel:'取蜜',level:8,herd:6,cost:450,feedId:'sunflower',time:1080,sell:70,art:6,zone:2},
+    {id:'alpaca',slot:7,name:'羊驼',productId:'alpaca-fiber',product:'羊驼绒',unit:'团',collectLabel:'梳羊驼绒',level:6,herd:8,cost:620,feedId:'wheat',time:1500,sell:72,art:7,zone:2},
 ];
 function indexed<T extends {slot:number;id:string}>(rows:T[],legacy:readonly string[]){
     const list=rows.slice().sort((a,b)=>a.slot-b.slot);

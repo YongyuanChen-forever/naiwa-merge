@@ -25,7 +25,7 @@ export function orchard(){
 export function picnicTexture(receive:(texture:Texture2D|null)=>void){
     orchardTexture('picnic-grove',receive);
 }
-type OrchardArt='milk-valley'|'picnic-grove'|'valley-ranch'|'barn-friends'|'hill-friends'|'flower-hills'|'bloom-friends'|'hill-harvest';
+type OrchardArt='milk-valley'|'picnic-grove'|'big-barn'|'meadow-friends'|'summer-harvest'|'barn-friends'|'hill-friends'|'barn-wings'|'bloom-friends'|'hill-harvest';
 export function orchardTexture(asset:OrchardArt,receive:(texture:Texture2D|null)=>void){
     void orchard().then(bundle=>{
         if(!bundle)return null;

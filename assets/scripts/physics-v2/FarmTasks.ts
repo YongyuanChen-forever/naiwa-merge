@@ -1,4 +1,5 @@
-﻿import {BAG_COST,CROPS,diamonds,farmTasks,LIVESTOCK,penOf,ranchOpen,type FarmTask} from './FarmCore';
+﻿import {kitchenPlan} from './FarmIngredients';
+import {dailyMenu,BAG_COST,CROPS,diamonds,farmTasks,LIVESTOCK,penOf,ranchOpen,type FarmTask} from './FarmCore';
 import {dot,navArt,oval,produce} from './FarmArt';
 import {productArt} from './FarmAnimalArt';
 import {toolArt} from './FarmTools';
@@ -28,7 +29,7 @@ function label(t:FarmTask){
         case 'water':return '浇水';
         case 'harvest':return '收'+t.goal+'块'+(t.crop<0?'':CROPS[t.crop].name)+'田';
         case 'plant':return t.crop>=0?'种下'+t.goal+'株'+CROPS[t.crop].name:'播种';
-        case 'feedAnimal':return '喂'+LIVESTOCK[t.animal].name;
+        case 'feedAnimal':return LIVESTOCK[t.animal].id==='bee'?'摆花':'喂'+LIVESTOCK[t.animal].name;
         case 'collectAnimal':return LIVESTOCK[t.animal].collectLabel;
     }
 }
@@ -50,11 +51,15 @@ export function taskSign(ui:FarmUI,x:number,y:number,herd=false,animal=-1){
     word(back?'回任务':'任务',x+14,y+9,47,14,wood);
     let status=herd?'去领养':'完成';
     if(task){
-        const verb=focus?'':task.kind==='plant'?'种':task.kind==='feedAnimal'?'喂':'收';
+        const verb=focus?'':task.kind==='plant'?'种':task.kind==='feedAnimal'?(LIVESTOCK[task.animal].id==='bee'?'摆花':'喂'):'收';
         status=ready(task)?'可领':verb+task.count+'/'+task.goal;
     }
     word(status,x+14,y-7,w-39,13,tea);
     const right=x+w/2-3;
+    if(mealReady(ui)){
+        dot(g,x-w/2+4,y+19,13,wood);dot(g,x-w/2+4,y+20,12,paper);
+        oval(g,x-w/2+4,y+20,9,6,'#FFBE49');dot(g,x-w/2+1,y+22,4,'#D95827');dot(g,x-w/2+8,y+20,4,tea);
+    }
     if(!blocked&&growth)tick(ui,right,y+21);
     else if(!blocked&&daily.some(ready)){
         dot(g,right,y+17,10,wood);dot(g,right,y+18,9,gold);toolArt(g,'gem',right,y+18,15);
@@ -80,15 +85,19 @@ function emblem(ui:FarmUI,x:number,y:number,paw:boolean,active:boolean){
         }
     }
 }
+function mealReady(ui:FarmUI){
+    const m=dailyMenu(ui.me,ui.now),meal=m.choices[m.pick];
+    return !m.done&&!m.blocked&&!!meal&&kitchenPlan(ui.me,meal,ui.now).ready;
+}
 function tab(ui:FarmUI,view:TaskView,paw:boolean,hasReward:boolean){
-    const x=paw?80:-80,y=245,on=paw===view.herd;
-    ui.box(x,y-3,150,46,on?'#124732':'#CB9856',16);
-    ui.box(x,y,150,46,on?tea:'#FFE3A5',16);
-    emblem(ui,x-48,y,paw,on);
-    ui.word(paw?'畜牧成长':'种植成长',x+11,y,92,18,on?paper:wood);
+    const x=paw?0:-109,y=245,on=paw===view.herd;
+    ui.box(x,y-3,102,46,on?'#124732':'#CB9856',15);
+    ui.box(x,y,102,46,on?tea:'#FFE3A5',15);
+    emblem(ui,x-33,y,paw,on);
+    ui.word(paw?'畜牧':'种植',x+10,y,65,18,on?paper:wood);
     if(!on){
-        if(hasReward)tick(ui,x+66,y+16);
-        ui.area(paw?'task-tab-herd':'task-tab-plant',x,y,154,62,()=>{view.herd=paw;});
+        if(hasReward)tick(ui,x+41,y+15);
+        ui.area(paw?'task-tab-herd':'task-tab-plant',x,y,106,54,()=>{view.herd=paw;});
     }
 }
 
@@ -166,7 +175,10 @@ export function taskBoard(ui:FarmUI,go:(task:FarmTask)=>void,bags:()=>void,
     if(open){
         tab(ui,view,false,!!main&&!blocked&&ready(main));
         tab(ui,view,true,!blocked&&herd.some(ready));
-    }else word('农场任务',0,249,210,25,ivy);
+    }else word('农场任务',-63,247,145,23,ivy);
+    const menu=dailyMenu(me,ui.now),done=menu.done&&!menu.blocked,serve=mealReady(ui);
+    ui.button(done?'已交餐 ✓':serve?'去交餐':'餐单',109,245,102,()=>ui.change('meals'),
+        serve?gold:'#F8E1B5',46,17,done?'':'order','task-meals');
 
     const target=animals?herdGoal(ui,view,herd,recommended):main;
     box(0,129,322,164,animals?'#DAAD66':'#B7CA8C',18);

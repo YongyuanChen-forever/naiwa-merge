@@ -161,7 +161,7 @@ export class MapHub {
         if(id==='star'&&!this.star)this.star=new StarGame(this.sky,this.theme.forMap(),this.audio,this.book);
         if(id==='star')this.star!.showLevels();
         if(id==='farm'){
-            if(!this.farm)this.farm=new FarmGame(this.garden,this.theme.forMap(),this.audio,key=>this.classic.toggleSound(key),this.farmLandscape);
+            if(!this.farm)this.farm=new FarmGame(this.garden,this.theme.forMap(),this.audio,key=>this.classic.toggleSound(key),this.farmLandscape,()=>this.open('home'));
             this.farm.enter();
             if(this.farmTap)this.farmTap.until=Date.now()+200;
         }

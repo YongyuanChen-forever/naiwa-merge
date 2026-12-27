@@ -88,6 +88,8 @@ export class FarmGame {
     private offset=0;
     private last=0;
     private confirm='';
+    private mealStock=-1;
+    private viaKitchen=false;
     private fieldFrom:'tasks'|'meals'|'picnic'|'ranch'|null=null;
     private dining=false;
     private spot=0;
@@ -95,7 +97,7 @@ export class FarmGame {
     private get yardState(){return yardOf(this.me);}
     private get menuState(){return dailyMenu(this.me,this.now());}
     constructor(parent:Node,theme:NaiwaTheme,private readonly audio:V2Audio,
-        private readonly toggleSound:(key:'music'|'effects')=>string,landscape?:FarmLandscape){
+        private readonly toggleSound:(key:'music'|'effects')=>string,landscape?:FarmLandscape,private readonly toMap:()=>void=()=>{}){
         this.scene=new FarmScene(parent,theme,landscape);
         this.g=uiNode(parent,'Garden').addComponent(Graphics);
         this.ranch=new FarmRanch(parent,this.g.node,()=>{
@@ -120,6 +122,7 @@ export class FarmGame {
     private get farm(){return this.guest??this.me;}
     private now(){return this.online?this.net.now():Date.now();}
     enter(){
+        this.rescue='main';this.mealStock=-1;this.viaKitchen=false;this.ranch.overview();
         this.stopTransient();
         this.audio.prepareFarmFx();
         this.feedReturn=-1;this.touring=false;this.dining=false;this.fieldFrom=null;this.follow=null;this.dismiss();this.lastCare=null;
@@ -136,12 +139,21 @@ export class FarmGame {
     private canLift(id:string){
         return /^(market-crop|market-bag|market-dog|stock-crop|seed-pick)/.test(id);
     }
-    clear(){
+    private navDistance=0;
+    // Keep the original harmless navigation target through a slight tremor.
+    // Never expand a purchase, claim, harvest, or confirmation hit rectangle.
+    private stayedOnButton(p:Point,t:Touch){
+        const delta=Math.hypot(p.x-this.startPoint.x,p.y-this.startPoint.y);
+        return this.navDistance>0?delta<=this.navDistance:delta<=12&&this.hit(p)?.id===t.id;
+    }
+    clear(repaint=true){
         const press=this.pressed;
+        this.ranch.clearPan();
+        this.navDistance=0;this.scene.pressBuilding(null);
         if(press)this.pressGlow.clear();
         this.scene.press(-1);this.trail.press(false);
         this.pressed=null;this.dragging=false;this.site=null;this.previewAt=0;this.scene.lens.clear();
-        if(press&&this.canLift(press.id)&&!this.dead)this.draw();
+        if(repaint&&press&&this.canLift(press.id)&&!this.dead)this.draw();
     }
     suspend(){
         this.clear();this.scene.clearFeedback();this.stopTransient();
@@ -159,7 +171,7 @@ export class FarmGame {
         this.draw();
     }
     get blocking(){return !!this.dialog||this.ranch.open||this.market.open||this.panels.open||this.confirm.startsWith('gift-');}
-    private get screen(){return this.page+'|'+this.taskView.herd+'|'+this.taskView.animal+'|'+this.ranch.marketFirst+'|'+this.neighbor+'|'+this.confirm+'|'+(this.dialog||'')+'|'+this.blocking;}
+    private get screen(){return this.rescue+'|'+this.error+'|'+this.page+'|'+this.taskView.herd+'|'+this.taskView.animal+'|'+this.ranch.marketFirst+'|'+this.neighbor+'|'+this.confirm+'|'+(this.dialog||'')+'|'+this.blocking;}
     private hit(p:Point){return this.buttons.find(b=>Math.abs(b.x-p.x)<=b.w/2&&Math.abs(b.y-p.y)<=b.h/2);}
     private inVillage(p:Point){
         return this.page==='land'&&!this.blocking&&!this.error&&!this.pending&&p.y>(this.guest?-190:-298)&&p.y<313;
@@ -191,9 +203,11 @@ export class FarmGame {
         this.pressed=this.hit(p)??null;
         this.source=this.me;
         this.startPoint={x:p.x,y:p.y};
+        if(this.page==='ranch'&&!this.blocking&&!this.error)this.ranch.startPan(p);
         if(this.pressed){
             this.intent=this.stamp(this.dialog||this.pressed.id.startsWith('quick-feed-')?this.slot:null,this.last);
             const {x,y,w,h,id}=this.pressed;
+            if(id==='tab1'||id==='tab2')this.navDistance=Math.max(12,this.scene.navigationTolerance());
             if(id==='modal-out'||id==='modal-body'||id==='toast'||id==='dinner-table')return true;
             if(this.canLift(id)){this.draw();return true;}
             const g=this.pressGlow;
@@ -205,7 +219,12 @@ export class FarmGame {
         }
         if(!this.inVillage(p))return false;
         const l=this.scene.lens;
-        this.dragging=true;this.site=this.targetAt(p);l.start(p);
+        this.dragging=true;this.site=this.targetAt(p);
+        if(!this.guest&&(this.site==='shop'||this.site==='stock')){
+            this.scene.pressBuilding(this.site);
+            this.navDistance=this.scene.navigationTolerance();
+        }
+        l.start(p,this.navDistance||7);
         if(this.site==='trail')this.trail.press(true);
         this.intent=this.stamp(this.site,this.last);
         if(typeof this.site==='number'){
@@ -216,14 +235,15 @@ export class FarmGame {
         return true;
     }
     move(p:Point){
-        if(this.pressed&&(this.hit(p)?.id!==this.pressed.id||
-            Math.hypot(p.x-this.startPoint.x,p.y-this.startPoint.y)>12)){
+        if(this.ranch.movePan(p)){this.pressed=null;this.pressGlow.clear();this.draw();return;}
+        if(this.pressed&&!this.stayedOnButton(p,this.pressed)){
             this.clear();return;
         }
         if(!this.dragging)return;
         const l=this.scene.lens,wasHigh=l.y>80,byRiver=l.y>195*l.zoom;
-        l.move(p);this.scene.position();
+        l.move(p);
         if(l.moved){
+            this.scene.position();this.scene.pressBuilding(null);
             this.previewAt=0;
             this.scene.press(-1);this.trail.press(false);
             if(this.talking||this.slot>=0||this.follow||wasHigh!==(l.y>80)||byRiver!==(l.y>195*l.zoom)){this.talking=false;this.notice='';this.slot=-1;this.follow=null;this.draw();}
@@ -243,10 +263,11 @@ export class FarmGame {
         return true;
     }
     release(p:Point){
+        if(this.ranch.movePan(p)){this.clear();this.draw();return;}
         if(this.dragging){
             this.move(p);
             const l=this.scene.lens,site=this.site;
-            const tap=!l.moved&&this.inVillage(p)&&!this.hit(p)&&site===this.targetAt(p);
+            const tap=!l.moved&&this.inVillage(p)&&(this.navDistance>0||(!this.hit(p)&&site===this.targetAt(p)));
             const same=this.source===this.me&&this.intent===this.stamp(site,this.now());
             if(tap&&same&&this.previewSeedling())return;
             this.clear();
@@ -272,14 +293,16 @@ export class FarmGame {
             this.draw();return;
         }
         const t=this.pressed;
-        const valid=t&&Math.hypot(p.x-this.startPoint.x,p.y-this.startPoint.y)<=12&&this.hit(p)?.id===t.id&&!this.pending&&this.source===this.me&&
+        const valid=t&&this.stayedOnButton(p,t)&&!this.pending&&this.source===this.me&&
             this.intent===this.stamp(this.dialog||t.id.startsWith('quick-feed-')?this.slot:null,this.now());
-        this.clear();
+        // Release always redraws after dispatch. Don't rebuild every shelf
+        // twice here just to reset the previous down-state before the action.
+        this.clear(false);
         if(!t||!valid){if(t)this.draw();return;}
         this.talking=false;this.notice='';
         const screen=this.screen,prior=this.me;
         t.run();
-        if(prior!==this.me||screen!==this.screen||this.blocking&&!['market-more','market-less'].includes(t.id))
+        if(prior!==this.me||screen!==this.screen||this.blocking&&!['market-more','market-less','product-more','product-less'].includes(t.id))
             this.blockRepeat(p,this.market.open&&t.id.startsWith('seed-pick-')?t:undefined);
         if(prior===this.me&&!this.error&&(screen!==this.screen||t.id.startsWith('lens')||t.id.startsWith('audio')||t.id.startsWith('tab')))this.audio.farmFx('nav');
         this.draw();
@@ -318,12 +341,62 @@ export class FarmGame {
             this.last=t;
         }
     }
+    private rescue:'failed'|'main'|'discard'|'restore'|'help'='main';
+    private saveIssue(code:string){
+        this.notice='';this.dismiss();this.buttons=[];
+        const future=code==='future-schema',conflict=code==='conflict';
+        const retry=()=>{
+            this.rescue='main';this.slot=-1;this.follow=null;
+            this.local.retry();
+            if(!this.error){this.local.refresh(this.now());this.tip('进度已同步');}
+        };
+        const help=this.rescue==='help', restore=this.rescue==='restore'&&this.local.canRestore;
+        const discard=this.rescue==='discard'&&conflict;
+        const backup=code==='backup-failed',write=code==='save-failed',read=code==='read-failed';
+        const title=this.rescue==='failed'?'未能恢复，原进度已保留':restore?'恢复升级前的进度？':discard?'放弃未保存的修改？':help?'保护农场进度':
+            future?'这份进度需要更新游戏':conflict?'其他窗口更新了进度':backup?'升级前备份未完成':
+            write?'这次操作还没保存':read?'未能读取农场进度':'进度暂时无法读取';
+        const lines=restore?['备份之后的进度将回退','请先确认当前进度无法使用']:
+            discard?['将重新载入已保存的进度','本次未保存的操作会丢失']:
+            help?['请保留微信数据，勿删除小游戏','完全退出后打开最新版本再试']:
+            future?['退出小游戏，更新后重新打开','原存档已保留']:
+            conflict?['已暂停写入','可载入最新进度或先回地图']:
+            backup?['原存档已保留','请检查设备剩余空间再试']:
+            write?['操作已暂存，请重试保存','关闭游戏可能丢失本次操作']:
+            read?['未写入任何新进度','请稍后重试']:['原存档已保留','请先确认已打开最新版本'];
+        this.box(0,2,344,292,milk,23);
+        this.word(title,0,102,320,21);
+        lines.forEach((line,n)=>this.word(line,0,55-n*30,317,16,brown));
+        const back=()=>{this.rescue='main';};
+        if(discard||restore){
+            this.control('save-cancel','取消',0,-33,266,back,green,49);
+            this.control('save-confirm',restore?'确认回退到备份':'放弃修改并重读',0,-98,262,()=>{
+                back();
+                if(restore){if(this.local.restoreBackup()){this.enter();this.tip('已恢复备份');}else this.rescue='failed';}
+                else retry();
+            },gold);
+        }else{
+            const split=!help&&this.local.canRestore;
+            if(help)this.control('save-help-back','返回',0,-35,262,back);
+            else if(future)this.control('save-help','如何更新',0,-35,262,()=>{this.rescue='help';});
+            else if(conflict)this.control('save-discard','载入最新进度',0,-35,262,()=>{this.rescue='discard';});
+            else if(write||read||backup)this.control('save-retry',read?'重新读取':backup?'重新备份':'重试保存',split?-78:0,-35,split?140:262,retry);
+            else this.control('save-help','查看帮助',split?-78:0,-35,split?140:262,()=>{this.rescue='help';});
+            this.control('save-home','回地图',0,-98,262,this.toMap,gold);
+            if(split)this.control('save-restore','查看恢复选项',78,-35,146,()=>{this.rescue='restore';},'#F6DFB5');
+        }
+    }
     private get error(){return !this.online&&this.local.issue;}
     private tip(message:string,ms=2200){
         this.talking=false;
         this.notice=message;this.expires=Date.now()+ms;
     }
     private change(p:Page){
+        if(p==='meals'&&this.page==='stock')this.mealStock=this.panels.selectedProduct;
+        if(this.page==='tasks'&&p==='meals')this.mealStock=-1;
+        if(p==='ranch')this.viaKitchen=this.page==='meals'||this.viaKitchen&&this.feedReturn>=0;
+        else if(p!=='land'&&p!=='shop')this.viaKitchen=false;
+        if(p==='stock')this.panels.produceOnly();
         const pen=this.feedReturn;
         const tracking=pen>=0&&this.keepTrack&&(p==='shop'||p==='land'||p==='ranch');
         if(p!=='shop'&&p!=='land')this.feedReturn=-1;
@@ -347,6 +420,7 @@ export class FarmGame {
         this.dismiss();
         if(p==='ranch'){
             if(pen>=0)this.ranch.focus(pen);
+            else if(this.page==='land')this.ranch.overview();
             else if(this.page==='tasks'&&this.taskView.herd)this.ranch.focus(this.taskView.animal);
         }
         this.received=false;
@@ -497,6 +571,8 @@ export class FarmGame {
             choose:(i,k)=>this.choose(i,k),
             findIngredient:(i,qty,animal)=>this.findIngredient(i,qty,animal),
             findProduct:i=>{this.change('ranch');if(ranchOpen(this.me))this.ranch.focus(i);},
+            showProducts:()=>{this.change('stock');this.panels.products();},
+            returnMeal:this.viaKitchen,
             ranchLocked:()=>{
                 this.taskView.herd=false;this.taskView.animal=-1;
                 const goal=farmTasks(this.me,this.now()).main;
@@ -586,8 +662,8 @@ export class FarmGame {
             return;
         }
         const ui=this.ui(now);
-        if(!guest)resourcesBar(ui,()=>{this.ranch.stopFlights();this.dialog='settings';},this.page==='ranch'||this.page==='animals'||this.page==='tasks'&&this.taskView.herd);
-        else {
+        if(!guest&&!this.error)resourcesBar(ui,()=>{this.ranch.stopFlights();this.dialog='settings';},this.page==='ranch'||this.page==='animals'||this.page==='tasks'&&this.taskView.herd);
+        else if(guest&&!this.error){
             this.box(0,351,178,44,milk);
             this.word((this.online?this.synced!.target:LOCALS[this.neighbor])+'的农场',0,351,167,21);
             this.control('host-switch',this.online?'刷新':'换一家',145,351,83,()=>{
@@ -596,11 +672,7 @@ export class FarmGame {
             },milk,43,15);
         }
         if(this.error){
-            this.notice='';this.dismiss();this.buttons=[];
-            this.box(0,0,340,230,milk);this.word('农场存档未同步',0,52,310,23);
-            this.control('save-retry',this.error==='conflict'?'放弃本次，载入最新进度':'重试读取或保存',0,-26,255,()=>{
-                this.local.retry();this.slot=-1;this.follow=null;
-            });
+            this.saveIssue(this.error);
         }else{
             switch(this.page){
                 case 'land':this.land(ui);break;
@@ -622,7 +694,15 @@ export class FarmGame {
                     if(this.dialog)this.yard.hide();
                     break;
                 case 'stock':this.panels.stock(ui);break;
-                case 'meals':this.panels.meals(ui);break;
+                case 'meals':{
+                    this.panels.meals(ui);
+                    const slot=this.mealStock;
+                    this.control('meals-origin',slot>=0?'‹ 牧产':'‹ 任务',-146,267,76,()=>{
+                        this.change(slot>=0?'stock':'tasks');
+                        if(slot>=0)this.panels.products(slot,this.me,this.now());
+                    },milk,47,16);
+                    break;
+                }
                 case 'diary':this.panels.diary(ui);break;
                 default:
                     this.box(0,-16,362,547,'#96B968',22);this.box(0,-12,362,547,milk,22);
@@ -730,7 +810,7 @@ export class FarmGame {
         }
         if(t.animal>=0){
             const now=this.now(),i=t.animal,p=penOf(this.me,i),a=LIVESTOCK[i];
-            if(!ranchOpen(this.me)||!p.owned){this.change('animals');return;}
+            if(!ranchOpen(this.me)||!p.owned){this.change('animals');this.ranch.focus(i);return;}
             if(!p.readyAt&&spareFeed(this.me,i,now)===0){
                 this.findIngredient(a.feed,reservedStock(this.me,now)[a.feed]+1,i);
                 this.fieldFrom='tasks';
@@ -738,8 +818,8 @@ export class FarmGame {
             }
             this.change('ranch');this.ranch.focus(i);
             this.tip(p.readyAt?(p.readyAt>now?a.product+'还需 '+duration((p.readyAt-now)/1000):
-                (t.kind==='feedAnimal'?'先收'+a.product:'点'+a.name+'，'+a.collectLabel)):
-                (t.kind==='collectAnimal'?'先喂':'喂')+a.name+' · '+CROPS[a.feed].name+' ×1');
+                (t.kind==='feedAnimal'?(a.id==='bee'?'先取蜜':'先收'+a.product):'点'+a.name+'，'+a.collectLabel)):
+                (a.id==='bee'?'摆花':(t.kind==='collectAnimal'?'先喂':'喂')+a.name)+' · '+CROPS[a.feed].name+' ×1');
             return;
         }
         this.change('land');this.fieldFrom='tasks';
@@ -891,11 +971,11 @@ export class FarmGame {
     private land(ui:FarmUI){
         const {now}=ui,f=this.farm,p=f.plots[this.slot],l=this.scene.lens;
         if(!this.guest){
-            const m=this.menuState,meal=m.choices[m.pick];
-            const ready=meal&&kitchenPlan(f,meal,now).ready;
+
+
             const task=this.fieldFrom==='picnic'?PICNIC[f.picnic??0]:null;
             const sign=task?(task.needs.every(c=>f.stock[c.i]>=c.qty)?'去送菜':'回野餐'):
-                m.done?'已交餐':ready?'去交餐':meal&&this.fieldFrom==='meals'?'回餐单':'今日餐单';
+                this.fieldFrom==='meals'?'回餐单':'';
             gardenSigns(ui,sign,l.zoom>1,()=>{
                 l.toggle();this.scene.position();this.slot=-1;
             },()=>{this.scene.reset();this.slot=-1;},!!task,this.feedReturn<0?undefined:{

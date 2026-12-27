@@ -39,6 +39,11 @@ const garden=project(3,62,38,48),orchard=project(4,47,33,54),estate=project(5,37
 export const PAINT_ORDER=estate.order;
 const limit=(n:number,b:number)=>Math.min(b,Math.max(-b,n));
 
+// The two hand-painted buildings and their signs share camera and hit coordinates.
+export const buildings=[
+    {id:'stock',x:-106},{id:'shop',x:118},
+] as const;
+export const facade={minY:93,maxY:243,halfWidth:71,signY:115};
 export class FarmLens {
     x=0;
     y=0;
@@ -86,13 +91,15 @@ export class FarmLens {
         const grid=this.grid,tip=grid.cells[grid.front].y-grid.rise-6;
         this.y=Math.max(-46,-189-tip*this.zoom,Math.min(y,275*this.zoom));
     }
-    start(p:XY){
+    private dragDistance2=49;
+    start(p:XY,tolerance=7){
+        this.dragDistance2=tolerance*tolerance;
         this.grab={x:p.x,y:p.y};this.anchor={x:this.x,y:this.y};this.moved=false;
     }
     move(p:XY){
         if(!this.grab)return;
         const dx=p.x-this.grab.x,dy=p.y-this.grab.y;
-        if(!this.moved&&dx*dx+dy*dy<=49)return;
+        if(!this.moved&&dx*dx+dy*dy<=this.dragDistance2)return;
         this.moved=true;
         this.scroll(this.anchor.x+dx,this.anchor.y+dy);
     }
@@ -124,9 +131,8 @@ export class FarmLens {
         }
         if(signsVisible(this.y,this.zoom)&&Math.abs(x+45)<=21&&Math.abs(y-120)<22)return 'picnic';
         if(hostVisible(this.y,this.zoom)&&Math.abs(x)<=26&&y>=103&&y<=163)return 'host';
-        if(signsVisible(this.y,this.zoom)&&y>=93&&y<=243){
-            if(Math.abs(x+106)<=71)return 'stock';
-            if(Math.abs(x-118)<=71)return 'shop';
+        if(signsVisible(this.y,this.zoom)&&y>=facade.minY&&y<=facade.maxY){
+            for(const building of buildings)if(Math.abs(x-building.x)<=facade.halfWidth)return building.id;
         }
         return null;
     }

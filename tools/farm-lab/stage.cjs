@@ -66,6 +66,14 @@ function testBacking(): StoragePort {`]
         ['    cancel(){','    cancel(){\n        this.lab.cancel();'],
         ['    tick(dt:number){','    tick(dt:number){\n        if(this.lab.open)return;']
     ]));
+    const boot=scripts+'NaiwaPreviewBootstrap.ts';
+    files.set(boot,patched(boot,[
+        ["import { createCocosStorage }","import { createCocosStorage, farmLab }"],
+        ["        } : undefined);\n        this.sharing.register();",
+         "        } : () => {});\n        this.sharing.register();\n        farmLab.shareDetails = () => this.sharing?.describeDetails() ?? '';"],
+        ["        this.sharing?.dispose();","        farmLab.shareDetails = () => '';\n        this.sharing?.dispose();"]
+    ]));
+    require('./tablet.cjs')(files,{here,scripts});
     return files;
 }
 function stage(){

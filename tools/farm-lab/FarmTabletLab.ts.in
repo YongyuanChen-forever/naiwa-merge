@@ -1,0 +1,117 @@
+import {director,Director,Graphics,Node,isValid} from 'cc';
+import {uiNode,paint} from '../render/UIPrimitives';
+import type {Point} from '../ui/TouchInput';
+import {buildings,facade,FarmLens,signsVisible} from './FarmLens';
+
+type Control={id:string;x:number;y:number;w:number;h:number};
+type Trace={
+    id:number; down:number; target:string; from:string; moves:number; max:number; reason:string;
+    firstMove?:number; lastMove?:number; up?:number; press?:number; nav?:number; ready?:number;
+    cancel?:number; destination?:string;
+};
+// The farm lab can advance its own clock. Never mix its wall time with gesture durations.
+const clock=typeof performance!=='undefined'&&typeof performance.now==='function'?()=>performance.now():()=>Date.now();
+const name=(value:string)=>value==='shop'?'商店':value==='stock'?'仓库':value==='land'?'田地':value;
+const ms=(value?:number)=>value==null?'–':String(Math.round(value));
+
+class TabletLab {
+    visible=false;
+    private counter=0;
+    private current:Trace|null=null;
+    private history:Trace[]=[];
+    private outline:Graphics|null=null;
+    private seen='';
+    toggle(){this.visible=!this.visible;this.seen='';}
+    lines(){
+        return this.history.slice(0,5).map(t=>{
+            const reason=t.reason||t.destination||'按下';
+            const status=(reason===t.target.split(' ')[0])?'打开':reason;
+            return '#'+t.id+' '+t.target+' '+status+' '+ms(t.press)+'/'+ms(t.ready);
+        });
+    }
+    // No IDs from saves, query strings, paths, coordinates or trajectories.
+    dump(){
+        // Explicit lab-only export to developer console. All ages are short
+        // relative durations, no device clock, position or input data.
+        const records=this.history.map(({down,...t})=>t);
+        console.info('[FarmTablet] '+JSON.stringify(records));
+    }
+    guarded(){
+        const t:Trace={id:this.counter=this.counter%999+1,down:clock(),target:'地图',from:'地图',
+            moves:0,max:0,reason:'入场防连点',cancel:0};
+        this.history.unshift(t);if(this.history.length>48)this.history.pop();
+        return false;
+    }
+    start(p:Point,page:string,control:Control|undefined,site:unknown,l:FarmLens){
+        const physical=site==='stock'||site==='shop';
+        const sign=physical?buildings.find(v=>v.id===site):null;
+        const hit=sign&&Math.abs((p.x-l.x)/l.zoom-sign.x)<=36&&Math.abs((p.y-l.y)/l.zoom-facade.signY)<=15;
+        const target=control?(control.id==='tab1'?'商店 底栏':control.id==='tab2'?'仓库 底栏':
+            control.id==='tab0'?'田地 底栏':'控件'):physical?name(String(site))+(hit?' 招牌':' 房身'):
+            typeof site==='number'?'田块':site?'场景':'空白';
+        const t:Trace={id:this.counter=this.counter%999+1,down:clock(),target,from:name(page),moves:0,max:0,reason:''};
+        this.current=t;
+        this.history.unshift(t);if(this.history.length>48)this.history.pop();
+        if(physical||control?.id==='tab1'||control?.id==='tab2'||control?.id==='tab0'){
+            director.once(Director.EVENT_AFTER_DRAW,()=>{
+                if(this.current===t&&t.up==null&&!t.reason)t.press=clock()-t.down;
+            });
+        }
+    }
+    move(distance:number){
+        const t=this.current;if(!t||t.up!=null)return;
+        const at=clock()-t.down;
+        if(!t.moves)t.firstMove=at;
+        t.lastMove=at;t.moves++;t.max=Math.max(t.max,Math.round(distance));
+    }
+    block(reason:string){
+        const t=this.current;
+        if(t){t.reason=reason;t.cancel=clock()-t.down;this.current=null;}
+        return false;
+    }
+    up(){if(this.current)this.current.up=clock()-this.current.down;}
+    navigating(page:string){
+        const t=this.current;
+        if(t){t.nav=clock()-t.down;t.destination=name(page);}
+    }
+    finish(page:string,buttons:Control[],blocked:boolean){
+        const t=this.current;
+        if(!t)return;
+        this.current=null;
+        const valid=(page==='shop'||page==='stock')&&buttons.some(b=>b.id.startsWith(page==='shop'?'market-crop-':'stock-'));
+        if(valid&&t.nav!=null&&!blocked){
+            director.once(Director.EVENT_AFTER_DRAW,()=>t.ready=clock()-t.down-(t.up??0));
+        }else if(!t.destination)t.reason='结束';
+    }
+    paint(parent:Node,lens:FarmLens,buttons:Control[],show:boolean){
+        if(!this.visible){
+            if(this.outline&&isValid(this.outline))this.outline.node.active=false;
+            return;
+        }
+        if(!this.outline||!isValid(this.outline)||this.outline.node.parent!==parent){
+            this.outline=uiNode(parent,'TabletHitAreas').addComponent(Graphics);this.seen='';
+        }
+        const g=this.outline;
+        const key=[show,lens.x,lens.y,lens.zoom,buttons.length,buttons.some(b=>b.id==='tab1')].join('|');
+        if(key===this.seen)return;
+        this.seen=key;g.node.active=true;g.clear();
+        const rect=(x:number,y:number,w:number,h:number,c:string)=>{
+            g.lineWidth=1.8;g.strokeColor=paint(c);g.rect(x-w/2,y-h/2,w,h);g.stroke();
+        };
+        const {x,y,zoom:z}=lens;
+        if(show&&signsVisible(y,z)){
+            // The picnic basket has priority in the small overlap on the right of the stockroom.
+            rect(x-45*z,y+120*z,42*z,44*z,'#D7386D');
+        }
+        if(show&&signsVisible(y,z))for(const b of buildings){
+            const u=x+b.x*z;
+            rect(u,y+z*(facade.minY+facade.maxY)/2,2*facade.halfWidth*z,(facade.maxY-facade.minY)*z,'#1D78FB');
+            rect(u,y+z*facade.signY,72*z,30*z,'#FDFA35');
+        }
+        for(const b of buttons){
+            if(/^tab[012]$/.test(b.id))rect(b.x,b.y,b.w,b.h,'#1D78FB');
+            else if(show&&b.y>60&&b.y<320)rect(b.x,b.y,b.w,b.h,'#D7386D');
+        }
+    }
+}
+export const farmTabletLab=new TabletLab();

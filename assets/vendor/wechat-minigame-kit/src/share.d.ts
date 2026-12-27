@@ -17,7 +17,7 @@ export interface WechatShareApi {
   offShareTimeline?(listener: () => NativeSharePayload | Record<string, never>): void;
   onAddToFavorites?(listener: () => NativeSharePayload | Record<string, never>): void;
   offAddToFavorites?(listener: () => NativeSharePayload | Record<string, never>): void;
-  showShareMenu?(options: { withShareTicket: false; menus?: string[]; fail?: (error: unknown) => void }): void;
+  showShareMenu?(options: { withShareTicket?: false; menus?: string[]; success?: () => void; fail?: (error: unknown) => void }): void;
   getLaunchOptionsSync?(): unknown;
 }
 export interface WechatShareOptions {

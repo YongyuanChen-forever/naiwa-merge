@@ -16,6 +16,7 @@ const { drawDaily, dailyKey, validPick } = require(resolve(src,'FarmDaily.ts'));
 const T = Date.UTC(2026,0,1,4), DAY = 86400000, MIDNIGHT = Date.UTC(2026,0,1,16);
 const names = ['hen','cow','duck','sheep'];
 const six = [...names,'angora-rabbit','goat'];
+const eight = [...six,'bee','alpaca'];
 const animal = name => LIVESTOCK.findIndex(a => a.id === name);
 const veg = id => CROPS.findIndex(c => c.id === id);
 function village(now,owned = names) {
@@ -29,8 +30,10 @@ function village(now,owned = names) {
     if (owned.length) {
         const version = owned.some(id => animal(id)>1)?2:1;
         const hill = owned.some(id => animal(id)>3);
-        f.ranch = {version,at:now,revision:100,collected:hill?24:8,
-            pens:LIVESTOCK.slice(0,version===1?2:hill?6:4).map(a=>({owned:owned.includes(a.id),readyAt:0,stock:0}))};
+        const full = owned.some(id => animal(id)>5);
+        f.barn = full?3:hill?2:1;
+        f.ranch = {version,at:now,revision:full?160:100,collected:full?63:hill?24:8,
+            pens:LIVESTOCK.slice(0,version===1?2:full?8:hill?6:4).map(a=>({owned:owned.includes(a.id),readyAt:0,stock:0}))};
     }
     assert.ok(validRanch(f));
     return f;
@@ -65,7 +68,8 @@ function board(f,now,seed,recent=[]) {
 test('45 Beijing days per profile • replay, daily variety, farm/ranch mix and shared diamond budget',()=>{
     const coverage = new Set(), summary = [];
     for(const mode of ['locked','hen','cow','duck+sheep','working','reserved','ready','all','23:59',
-        'six','six-working','six-ready','six-reserved','six-23:59','one-radish','hill-only']){
+        'six','six-working','six-ready','six-reserved','six-23:59','one-radish','hill-only',
+        'eight','eight-working','eight-ready','eight-reserved','eight-23:59','one-wheat','no-sunflower']){
         let singles=0,doubles=0,checkins=0;
         const different=new Set(),recent=[];
         for(let n=0;n<45;n++) {
@@ -73,7 +77,12 @@ test('45 Beijing days per profile • replay, daily variety, farm/ranch mix and 
             const tick=last?MIDNIGHT-60000:T;
             const now=tick+n*DAY;
             const expanded=mode.startsWith('six')||mode==='hill-only'||mode==='one-radish';
-            const f=village(now,mode==='locked'?[]:mode==='hen'||mode==='cow'?[mode]:expanded?six:names);
+            const full=mode.startsWith('eight')||mode==='one-wheat'||mode==='no-sunflower';
+            const f=village(now,mode==='locked'?[]:mode==='hen'||mode==='cow'?[mode]:full?eight:expanded?six:names);
+            if(mode==='no-sunflower')f.stock[veg('sunflower')]=0;
+            if(mode==='one-wheat'){
+                f.stock=reservedStock(f,now);f.stock[veg('wheat')]++;
+            }
             if(mode.endsWith('reserved')||mode.endsWith('ready')||mode==='one-radish'||mode==='hill-only')
                 f.stock=reservedStock(f,now);
             if(mode==='one-radish')f.stock[veg('radish')]++;
@@ -100,6 +109,11 @@ test('45 Beijing days per profile • replay, daily variety, farm/ranch mix and 
             if(mode==='locked'||mode.endsWith('reserved')||last)assert.equal(herd.length,0);
             else assert.ok(herd.length===1||herd.length===2);
             if(mode.endsWith('ready'))assert.ok(herd.every(t=>t.kind==='collectAnimal'));
+            if(mode==='no-sunflower')assert.ok(herd.every(h=>h.animal!==animal('bee')));
+            if(mode==='one-wheat'){
+                assert.equal(herd.length,1);
+                assert.ok(['alpaca','goat'].includes(LIVESTOCK[herd[0].animal].id));
+            }
             if(mode==='one-radish'){
                 assert.equal(herd.length,1);
                 assert.ok(['hen','angora-rabbit'].includes(LIVESTOCK[herd[0].animal].id));
@@ -115,7 +129,7 @@ test('45 Beijing days per profile • replay, daily variety, farm/ranch mix and 
         summary.push({mode,boards:different.size,singles,doubles,checkins});
     }
     console.table(summary);
-    for(const id of six)for(const verb of ['feedAnimal','collectAnimal'])assert.ok(coverage.has(verb+':'+id));
+    for(const id of eight)for(const verb of ['feedAnimal','collectAnimal'])assert.ok(coverage.has(verb+':'+id));
 });
 test('no unavailable seeds, purchase, timer shortcut or tomorrow-only production is required',()=>{
     const now=MIDNIGHT-70000;
@@ -177,6 +191,26 @@ test('the last free radish can feed either animal, never both, and leaves a read
     }
 });
 
+test('one wheat frees a single feeder, and an idle hive cannot produce honey without a sunflower',()=>{
+    for(const first of ['goat','alpaca']){
+        const f=village(T,eight);
+        const other=animal(first==='goat'?'alpaca':'goat');
+        const a=animal(first),bee=animal('bee');
+        f.stock=reservedStock(f,T);f.stock[veg('wheat')]++;
+        const request=slot=>({type:'feedAnimal',slot,qty:1,quote:ranchQuote(f,slot,T)});
+        const pending=request(other);
+        act(f,request(a),T);
+        assert.equal(spareFeed(f,other,T),0);
+        assert.throws(()=>act(f,pending,T),/更新/);
+        assert.throws(()=>act(f,request(other),T),/没有多余的小麦/);
+        assert.throws(()=>act(f,request(bee),T),/向日葵/);
+        for(let i=0;i<45;i++){
+            const tasks=board(f,T,i).filter(t=>t.animal>=0);
+            assert.deepEqual(tasks.map(dailyKey),['collectAnimal:'+first]);
+        }
+    }
+});
+
 test('one available plot supports one sequence of actions while long crops occupy the other beds near midnight',()=>{
     const now=MIDNIGHT-70000;
     const potato=veg('potato'),wheat=veg('wheat'),radish=veg('radish');
@@ -225,12 +259,12 @@ test('saved target validation rejects unknown actions, forged counts and swapped
         {...pick,animal:-1,kind:'harvest',crop:CROPS.length},{...pick,animal:-1,kind:'water',goal:3}])
         assert.equal(validPick(invalid),false);
 });
-test('225 actual farm boards can finish and pay exactly 5 gems with no purchases or time skips across midnight',()=>{
-    for(const mode of ['seed','farm','production','23:59','six'])for(let n=0;n<45;n++){
+test('270 actual farm boards can finish and pay exactly 5 gems with no purchases or time skips across midnight',()=>{
+    for(const mode of ['seed','farm','production','23:59','six','eight'])for(let n=0;n<45;n++){
         const now=(mode==='23:59'?MIDNIGHT-1000:T)+n*DAY;
-        const f=mode==='seed'?makeFarm(now):village(now,mode==='farm'?[]:mode==='six'?six:names);
+        const f=mode==='seed'?makeFarm(now):village(now,mode==='farm'?[]:mode==='six'?six:mode==='eight'?eight:names);
         f.coins=0;f.bags=0;f.seedId=12345;
-        if(mode==='production'||mode==='six')f.ranch.pens.forEach((p,i)=>{
+        if(mode==='production'||mode==='six'||mode==='eight')f.ranch.pens.forEach((p,i)=>{
             if((n+i)%3===1)p.readyAt=now;
             if((n+i)%3===2)p.readyAt=now+LIVESTOCK[i].time*500;
         });
@@ -287,22 +321,22 @@ test('225 actual farm boards can finish and pay exactly 5 gems with no purchases
         assert.ok(validTasks(f)&&validRanch(f));
     }
 });
-test('a temporary 12-crop / 8-animal catalog reaches extra targets and keeps an existing board pinned',()=>{
+test('a temporary 14-crop / 9-animal catalog reaches extra targets and keeps an existing board pinned',()=>{
     const prior=village(T);
     act(prior,{type:'enterTasks'},T);
     const slots=farmTasks(prior,T).daily;
     const cropCount=CROPS.length,animalCount=LIVESTOCK.length;
     try {
         // Test-only runtime inventory. Neither the production config nor assets are changed.
-        while(CROPS.length<12){
+        while(CROPS.length<14){
             const slot=CROPS.length;
             CROPS.push({...CROPS[0],slot,id:'test-crop-'+slot,starter:0,level:8});
         }
         const crop=CROPS.length-1;
-        while(LIVESTOCK.length<8){
+        while(LIVESTOCK.length<9){
             const slot=LIVESTOCK.length;
             LIVESTOCK.push({...LIVESTOCK[0],slot,id:'test-animal-'+slot,productId:'test-product-'+slot,
-                zone:1,feed:crop,feedId:CROPS[crop].id,level:8});
+                zone:2,feed:crop,feedId:CROPS[crop].id,level:8});
         }
         const i=LIVESTOCK.length-1;
         assert.deepEqual(farmTasks(prior,T).daily,slots);
@@ -310,7 +344,7 @@ test('a temporary 12-crop / 8-animal catalog reaches extra targets and keeps an 
         const targets=new Set();
         for(let seed=0;seed<45;seed++) {
             const f=makeFarm(T);
-            f.level=8;
+            f.level=8;f.barn=3;
             f.seedId=seed;
             f.seeds.fill(0);
             f.stock[crop]=1;

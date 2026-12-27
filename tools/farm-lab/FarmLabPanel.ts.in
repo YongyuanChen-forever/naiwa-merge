@@ -1,6 +1,7 @@
 import {Graphics,Node} from 'cc';
 import {uiNode,title,fillBox,hit,type Box} from '../render/UIPrimitives';
 import {CROPS,LIVESTOCK,husbandry,penOf} from './FarmCore';
+import {farmTabletLab} from './FarmTabletLab';
 import {presets} from './FarmLab';
 import {farmLab as lab} from '../platform/CocosStorage';
 import type {Point} from '../ui/TouchInput';
@@ -74,8 +75,8 @@ export class FarmLabPanel{
         const book=lab.open(),f=book.data.self,at=lab.now(),issue=book.issue;
         const time=new Date(at+28800000).toISOString().slice(5,16).replace('T',' ');
         word('测试档  ·  北京时间 '+time,0,286,348,16,sand);
-        ['预设与备份','资源等级','动物时钟'].forEach((s,i)=>{
-            button('tab-'+i,s,(i-1)*119,228,113,()=>{this.page=i;},this.page===i?sand:green);
+        ['预设备份','资源等级','动物时钟','诊断'].forEach((s,i)=>{
+            button('tab-'+i,s,(i-1.5)*90,228,86,()=>{this.page=i;},this.page===i?sand:green);
         });
         word(issue?'存档错误  '+issue:
             '种植 '+f.level+'   畜牧 '+husbandry(f).level+'   金币 '+f.coins+'   钻石 '+(f.tasks?.gems??0),0,174,345,16,issue?orange:ink);
@@ -84,13 +85,21 @@ export class FarmLabPanel{
         };
         if(this.page===0){
             presets.forEach((s,i)=>button('preset-'+i,s,i%2?89:-89,122-68*Math.floor(i/2),168,
-                ()=>apply(()=>lab.preset(s)),i>=7?orange:green));
-            button('reset','重置测试档',89,-150,168,()=>apply(()=>lab.reset()),orange);
-            button('backup','备份测试档',-89,-232,168,()=>{lab.saveBackup();this.notice='已备份测试档和时钟';},sand);
-            button('restore','还原备份',89,-232,168,()=>apply(()=>lab.restore()),sand);
+                ()=>apply(()=>lab.preset(s)),i>=8?orange:green));
+            button('reset','重置',120,-232,108,()=>apply(()=>lab.reset()),orange);
+            button('backup','备份测试档',-120,-232,108,()=>{lab.saveBackup();this.notice='已备份测试档和时钟';},sand);
+            button('restore','还原备份',0,-232,108,()=>apply(()=>lab.restore()),sand);
             word('切换预设会替换当前测试档',0,-294,330,16);
+        }else if(this.page===3){
+            word('微信分享',0,137,320,16);
+            lab.shareDetails().split('\n').forEach((s,i)=>word(s,0,105-i*28,344,15));
+            button('areas',farmTabletLab.visible?'隐藏热区':'显示热区',-91,-85,162,()=>farmTabletLab.toggle(),sand,45);
+            button('refresh','刷新诊断',91,-85,162,()=>{farmTabletLab.dump();console.info('[Test share]',lab.shareDetails());},green,45);
+            word('触摸记录  ·  按下 / 就绪 ms',0,-137,343,16);
+            const rows=farmTabletLab.lines();
+            (rows.length?rows:['先去农场点仓库或商店']).forEach((s,i)=>word(s,0,-169-i*31,346,15));
         }else if(issue){
-            word('从“预设与备份”还原或重置',0,0,338,18,orange);
+            word('从“预设备份”还原或重置',0,0,338,18,orange);
         }else if(this.page===1){
             const row=(s:Parameters<typeof lab.adjust>[0],n:number,y:number,step:number)=>{
                 word(s+' '+n,0,y,154,18);

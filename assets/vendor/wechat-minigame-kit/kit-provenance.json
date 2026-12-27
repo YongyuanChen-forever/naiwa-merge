@@ -10,13 +10,17 @@
   "files": [
     {
       "file": "src/share.js",
-      "sha256": "fa0a478556e678f8e02b8300f620dd2497617d76f6e55f718062a3d7822f1e40",
-      "bytes": 8004
+      "sha256": "0cabe00c5fbcee1b529ee3d97b92fb3f454e27032d10a8f9bf8cb1596add61ec",
+      "bytes": 8617,
+      "upstreamSha256": "fa0a478556e678f8e02b8300f620dd2497617d76f6e55f718062a3d7822f1e40",
+      "localPatch": "1.1.18: independent listener registration and bounded friend menu retry across foreground events."
     },
     {
       "file": "src/share.d.ts",
-      "sha256": "e4e995908b1fc5fc77c27d47bb30c785b88d1ceb786c2ec25d3803bbd93cf5b4",
-      "bytes": 2097
+      "sha256": "20fcc4c601aa29617177c1358eba986f97409e34f93fdd13c558e621ca7dcfab",
+      "bytes": 2120,
+      "upstreamSha256": "e4e995908b1fc5fc77c27d47bb30c785b88d1ceb786c2ec25d3803bbd93cf5b4",
+      "localPatch": "1.1.18: independent listener registration and bounded friend menu retry across foreground events."
     },
     {
       "file": "src/store.js",

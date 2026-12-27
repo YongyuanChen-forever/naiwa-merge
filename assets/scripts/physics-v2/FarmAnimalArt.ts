@@ -27,7 +27,7 @@ function brush(g:Graphics,x:number,y:number,s:number){
 
 export function productArt(g:Graphics,x:number,y:number,animal:number,size:number){
     const i=LIVESTOCK[animal].art;
-    if(i===4||i===5){glyph(g,i===4?8:9,x,y,size);return;}
+    if(i>=4){glyph(g,i<6?i+4:i+22,x,y,size);return;}
     const {o,box,shape}=brush(g,x,y,size/100);
     o('#523015',3,-39,32,7,66);
     if(i===3){

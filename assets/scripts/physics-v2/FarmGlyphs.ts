@@ -11,16 +11,23 @@ export const harvestArt={
     preload(){
         if(busy||frames.length)return;
         busy=true;failed=false;
-        orchardTexture('hill-harvest',tex=>{
-            busy=false;
-            if(!tex||tex.width!==624||tex.height!==468){failed=true;return;}
-            for(let i=0;i<12;i++){
+        // The field needs crop frames, but no full-size barn or animal sprites.
+        const jobs=[{file:'hill-harvest',cols:4,rows:3,cell:156,base:0},{file:'summer-harvest',cols:5,rows:4,cell:118,base:12}] as const;
+        let pending=jobs.length;
+        const next:SpriteFrame[]=[];
+        for(const {file,cols,rows,cell,base} of jobs)orchardTexture(file,tex=>{
+            if(!tex||tex.width!==cols*cell||tex.height!==rows*cell)failed=true;
+            else for(let i=0;i<cols*rows;i++){
                 const frame=new SpriteFrame();
                 frame.texture=tex;frame.packable=false;
-                frame.rect=new Rect(i%4*156,Math.floor(i/4)*156,156,156);
-                frame.originalSize=new Size(156,156);
-                frame.addRef();frames.push(frame);
+                frame.rect=new Rect(i%cols*cell,Math.floor(i/cols)*cell,cell,cell);
+                frame.originalSize=new Size(cell,cell);
+                next[base+i]=frame;
             }
+            if(--pending)return;
+            busy=false;
+            if(failed)next.forEach(f=>f.destroy());
+            else next.forEach(f=>{f.addRef();frames.push(f);});
         });
     }
 };

@@ -18,6 +18,8 @@ export interface FarmUI {
     choose(crop:number,slot:number):void;
     findIngredient(crop:number,qty:number,animal?:number):void;
     findProduct(i:number):void;
+    showProducts():void;
+    returnMeal:boolean;
     ranchLocked():void;
     levels():void;
     cheer():void;

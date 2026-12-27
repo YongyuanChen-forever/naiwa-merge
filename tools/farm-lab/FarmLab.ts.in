@@ -1,20 +1,25 @@
 // Development copy only. No application key can reach the backing store unprefixed.
 import type {StoragePort} from '../../vendor/wechat-minigame-kit/src/store.js';
 import {FarmBook,validFarm} from './FarmBook';
-import {CROPS,LIVESTOCK,act,dayOf,farmTasks,husbandry,ranchOpen,penOf,type Farm} from './FarmCore';
+import {CROPS,LIVESTOCK,act,dayOf,farmTasks,husbandry,ranchOpen,penOf,barnStep,type Farm} from './FarmCore';
 import {ORIGINAL_CROPS,ORIGINAL_PENS} from './FarmCatalog';
 
-const prefix='naiwa.lab.117:';
+const prefix='naiwa.lab.118:';
 const farmKey='naiwa.garden.local:save';
 const active=prefix+'active', backup=prefix+'backup';
 const start=Date.UTC(2026,0,1,1); // Beijing 09:00
-type RecordData={at:number;wall:number;raw:string};
-export const presets=['新手','草莓 2/3','牧场刚开','旧四只在产','新品刚解锁','全解锁','缺粮零金币','损坏档','未知版本'] as const;
+type Extra={before?:string;damaged?:string};
+type RecordData=Extra&{at:number;wall:number;raw:string};
+// Keep both migration files inside each independent snapshot. A preset swap or restore
+// replaces these files with its own pair in the same write as the test clock.
+const side=(key:string)=>key==='naiwa.garden.local:before-118'?'before':
+    key==='naiwa.garden.local:damaged-118'?'damaged':null;
+export const presets=['新手','草莓 2/3','牧场刚开','旧四只在产','新品刚解锁','全解锁','缺粮零金币','旧山羊在产','损坏档','未知版本'] as const;
 type Preset=typeof presets[number];
 
 function snapshot(raw:string|null,at:number){
     // Loading and testing proposed changes use the same validator as a real launch.
-    return new FarmBook({read:()=>raw,write:()=>false},at);
+    return new FarmBook({read:k=>k===farmKey?raw:null,write:()=>false},at);
 }
 function pack(data:FarmBook['data'],revision=0){
     return JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:1,revision,appliedKeys:[],data});
@@ -48,17 +53,29 @@ function presetRaw(name:Preset){
     if(name!=='新手'){
         strawberry(f,name!=='草莓 2/3');
         if(name!=='草莓 2/3'&&name!=='牧场刚开'){
-            const legacy=name==='旧四只在产',full=name==='全解锁',poor=name==='缺粮零金币';
-            const count=full||poor?LIVESTOCK.length:ORIGINAL_PENS.length;
+            const oldFour=name==='旧四只在产',oldGoat=name==='旧山羊在产';
+            const legacy=oldFour||oldGoat,full=name==='全解锁',poor=name==='缺粮零金币';
+            const goat=LIVESTOCK.findIndex(a=>a.id==='goat');
+            const count=full||poor?LIVESTOCK.length:oldGoat?goat+1:ORIGINAL_PENS.length;
             const producing=!full&&!poor;
-            f.level=full?20:7;f.xp=0;f.coins=poor?0:3000;
+            const herd=legacy?5:Math.max(...LIVESTOCK.map(a=>a.herd));
+            const collected=herd*herd-1;
+            f.level=legacy?7:full||poor?20:Math.max(...CROPS.map(c=>c.level));
+            f.barn=full||poor?3:1;
+            f.xp=0;f.coins=poor?0:3000;
             f.seeds=CROPS.map(c=>full?18:poor||c.slot>=ORIGINAL_CROPS.length?0:6);
             f.stock=CROPS.map(c=>poor||!full&&c.slot>=ORIGINAL_CROPS.length?0:25);
-            f.ranch={version:2,revision:2*24+count*(1+Number(producing)),collected:24,at:start,
-                pens:LIVESTOCK.slice(0,count).map(a=>({owned:true,readyAt:producing?start+1000*a.time:0,stock:0}))};
+            f.ranch={version:2,revision:2*collected+count*(1+Number(producing)),collected,at:start,
+                pens:LIVESTOCK.slice(0,count).map(a=>{
+                    const owned=!oldGoat||a.slot<ORIGINAL_PENS.length||a.slot===goat;
+                    return {owned,readyAt:owned&&producing?start+1000*a.time:0,stock:0};
+                })};
             if(legacy){
-                // 1.1.16 on disk, with no appended slots even in neighbours' inventories.
-                for(const farm of [f,...data.homes])farm.stock.length=farm.seeds.length=ORIGINAL_CROPS.length;
+                const slots=oldFour?ORIGINAL_CROPS.length:CROPS.findIndex(c=>c.id==='potato')+1;
+                for(const farm of [f,...data.homes]){
+                    farm.stock.length=farm.seeds.length=slots;
+                    delete farm.barn;
+                }
             }
         }
     }
@@ -73,6 +90,7 @@ export class FarmLab {
     private origin:number;
     private at=start;
     readonly storage:StoragePort;
+    shareDetails:()=>string=()=>'';
     constructor(backing:StoragePort,clock=Date.now){
         this.backing=backing;
         this.clock=clock;
@@ -82,8 +100,19 @@ export class FarmLab {
             if(item){this.origin=item.wall;this.at=item.at;}
         }catch{ /* Leave unreadable data intact. The menu must still boot. */ }
         this.storage={
-            read:key=>key===farmKey?this.record(active)?.raw??null:this.backing.read(prefix+'app:'+key),
-            write:(key,raw)=>key===farmKey?this.commit(active,raw,this.now()):this.backing.write(prefix+'app:'+key,raw)
+            read:key=>{
+                if(key===farmKey)return this.record(active)?.raw??null;
+                const field=side(key);
+                return field?this.record(active)?.[field]??null:this.backing.read(prefix+'app:'+key);
+            },
+            write:(key,raw)=>{
+                const field=side(key);
+                if(key!==farmKey&&!field)return this.backing.write(prefix+'app:'+key,raw);
+                const previous=this.record(active);
+                if(!field)return this.commit(active,raw,this.now(),previous??{});
+                if(!previous)return false;
+                return this.commit(active,previous.raw,this.now(),{...previous,[field]:raw});
+            }
         };
     }
     now(){return this.at+Math.max(0,this.clock()-this.origin);}
@@ -92,14 +121,14 @@ export class FarmLab {
         if(text==null)return null;
         if(typeof text!=='string')throw Error('read-failed');
         const r=JSON.parse(text);
-        if(!r||typeof r.raw!=='string'||!r.raw||![r.at,r.wall].every(v=>Number.isSafeInteger(v)&&v>=0&&v<8e15))
+        if(!r||[r.before,r.damaged].some(v=>v!==undefined&&typeof v!=='string')||typeof r.raw!=='string'||!r.raw||![r.at,r.wall].every(v=>Number.isSafeInteger(v)&&v>=0&&v<8e15))
             throw Error('read-failed');
         return r;
     }
-    private commit(key:string,raw:string,at:number){
+    private commit(key:string,raw:string,at:number,extra:Extra={}){
         const wall=this.clock();
-        const text=JSON.stringify({at,wall,raw});
-        if(!this.backing.write(key,text))throw Error('save-failed');
+        const text=JSON.stringify({at,wall,raw,before:extra.before,damaged:extra.damaged});
+        if(!this.backing.write(key,text)||this.backing.read(key)!==text)throw Error('save-failed');
         if(key===active){this.at=at;this.origin=wall;}
         return true;
     }
@@ -114,28 +143,28 @@ export class FarmLab {
     preset(name:Preset){this.commit(active,presetRaw(name),start);}
     reset(){this.preset('新手');}
     private current(){
-        const at=this.now(),raw=this.record(active)?.raw??pack(snapshot(null,at).data);
-        return {at,raw,book:verify(raw,at)};
+        const at=this.now(),extra=this.record(active),raw=extra?.raw??pack(snapshot(null,at).data);
+        return {at,raw,book:verify(raw,at),extra:extra??{}};
     }
     saveBackup(){
-        const {at,raw}=this.current();
-        this.commit(backup,raw,at);
+        const {at,raw,extra}=this.current();
+        this.commit(backup,raw,at,extra);
     }
     restore(){
         const r=this.record(backup);
         if(!r)throw Error('没有测试备份');
         verify(r.raw,r.at);
-        this.commit(active,r.raw,r.at);
+        this.commit(active,r.raw,r.at,r);
     }
     edit(change:(f:Farm,at:number)=>void){
-        const {at,raw,book}=this.current();
+        const {at,raw,book,extra}=this.current();
         const f=book.data.self;
         act(f,{type:'enterTasks'},at);
         change(f,at);
         if(!validFarm(f))throw Error('与已有进度冲突');
         const next=pack(book.data,JSON.parse(raw).revision+1);
         verify(next,at);
-        this.commit(active,next,at);
+        this.commit(active,next,at,extra);
     }
     adjust(field:'金币'|'钻石'|'种植'|'畜牧'|'种子'|'饲料',step:number,crop=0){
         this.edit((f,at)=>{
@@ -166,6 +195,7 @@ export class FarmLab {
         if(!ranchOpen(f))throw Error('请先开放牧场');
         const a=LIVESTOCK[i],owned=state!=='未养';
         if(owned&&(a.level>f.level||a.herd>husbandry(f).level))throw Error('请先调高对应等级');
+        if(owned&&(f.barn??1)<barnStep(i))throw Error('请先扩建牧舍');
         const r=f.ranch??={version:1,revision:0,at,pens:[]};
         while(r.pens.length<=Math.max(i,1))r.pens.push({owned:false,readyAt:0,stock:0});
         const p=r.pens[i];
@@ -183,12 +213,12 @@ export class FarmLab {
         // Keep prior credited tasks and rewards intact. Reject incompatible changes in edit().
     }
     advance(kind:'成熟'|'产出'|'次日'|'午夜前'){
-        const {at,raw,book}=this.current(),f=book.data.self;
+        const {at,raw,book,extra}=this.current(),f=book.data.self;
         const midnight=(dayOf(at)+1)*86400000-28800000;
         const to=kind==='次日'?midnight:kind==='午夜前'?midnight-30000:
             kind==='成熟'?Math.max(0,...f.plots.map(p=>p?.end??0)):
                 Math.max(0,...LIVESTOCK.map(a=>penOf(f,a.slot).readyAt));
         if(to<=at)throw Error('没有待推进的时钟');
-        this.commit(active,raw,to);
+        this.commit(active,raw,to,extra);
     }
 }

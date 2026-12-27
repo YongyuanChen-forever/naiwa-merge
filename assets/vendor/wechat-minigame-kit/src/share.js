@@ -85,7 +85,8 @@ function createWechatShare(options) {
   }
   validateNamespace(options.namespace);
   const api = options.api, namespace = options.namespace;
-  let disposed = false, initialized = false;
+  let disposed = false, menuReady = false, menuTries = 0, inFlight = 0, requestTime = 0, serial = 0;
+  const listening = new Set(), tries = Object.create(null);
   let buildPayload = options.buildPayload, getContext = options.getContext;
   const cleanups = [];
   function supported(name) {
@@ -97,8 +98,8 @@ function createWechatShare(options) {
     return { friend: supported('shareAppMessage') || supported('onShareAppMessage'),
       timeline: supported('onShareTimeline'), favorites: supported('onAddToFavorites') };
   }
-  function payload(channel) {
-    const context = typeof getContext === 'function' ? getContext() : undefined;
+  function payload(channel, fromMenu = false) {
+    const context = !fromMenu && typeof getContext === 'function' ? getContext() : undefined;
     if (disposed) throw new Error('Share manager is disposed');
     const source = buildPayload(context, channel);
     if (disposed) throw new Error('Share manager is disposed');
@@ -115,36 +116,52 @@ function createWechatShare(options) {
     return output;
   }
   function listen(on, off, channel) {
-    if (!supported(on)) return;
+    if (listening.has(on) || !supported(on) || tries[on] >= 2) return;
+    tries[on] = (tries[on] || 0) + 1;
     const callback = () => {
       if (disposed) return {};
-      try { return payload(channel); } catch (_) { return {}; }
+      try { return payload(channel, true); } catch (_) { return {}; }
     };
     try {
       api[on](callback);
       const cleanup = () => { if (typeof api[off] === 'function') api[off](callback); };
       if (disposed) cleanup();
-      else cleanups.push(cleanup);
-    } catch (_) { /* Optional native menu registration can be unavailable. */ }
+      else {
+        listening.add(on);
+        cleanups.push(cleanup);
+      }
+    } catch (_) { /* One foreground retry is allowed for a failed hook only. */ }
+  }
+  function showMenu(primary) {
+    const ticket = inFlight = ++serial;
+    requestTime = Date.now();
+    const success = () => {
+      if (disposed || inFlight !== ticket) return;
+      inFlight = 0;
+      menuReady = true;
+    };
+    const fail = () => {
+      if (disposed || inFlight !== ticket) return;
+      inFlight = 0;
+      if (primary) showMenu(false);
+    };
+    // menus is an Android beta. Without it the default is friend forwarding.
+    // A failed first request retries with the smallest option set on every OS.
+    const options = primary ? { withShareTicket: false } : {};
+    if (primary && listening.has('onShareTimeline')) options.menus = ['shareAppMessage', 'shareTimeline'];
+    try { api.showShareMenu({ ...options, success, fail }); }
+    catch (_) { fail(); }
   }
   function register() {
-    if (disposed || initialized) return capabilities();
-    initialized = true;
+    if (disposed) return capabilities();
     listen('onShareAppMessage', 'offShareAppMessage', 'friend');
     listen('onShareTimeline', 'offShareTimeline', 'timeline');
     listen('onAddToFavorites', 'offAddToFavorites', 'favorites');
-    if (supported('showShareMenu')) {
-      let timeline = supported('onShareTimeline');
-      try { if (typeof api.canIUse === 'function' && api.canIUse('showShareMenu.object.menus.shareTimeline') === false) timeline = false; }
-      catch (_) { timeline = false; }
-      let fellBack = false;
-      const fallback = () => {
-        if (disposed || fellBack) return;
-        fellBack = true;
-        try { api.showShareMenu({ withShareTicket: false }); } catch (_) {}
-      };
-      try { api.showShareMenu({ withShareTicket: false, menus: timeline ? ['shareAppMessage', 'shareTimeline'] : ['shareAppMessage'], fail: fallback }); }
-      catch (_) { fallback(); }
+    // Never poll. A missing callback can only be retried on a later register().
+    if (!menuReady && menuTries < 2 && (!inFlight || Date.now() - requestTime >= 5000) &&
+        supported('showShareMenu')) {
+      menuTries++;
+      showMenu(true);
     }
     return capabilities();
   }
