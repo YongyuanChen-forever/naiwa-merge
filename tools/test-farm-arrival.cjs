@@ -98,8 +98,9 @@ async function measure(browser, scenario) {
             await tap(-70, 150);
             blockAtlas = false;
             await tap(0, 0);
-            await page.waitForFunction(() => maps.farm.buttons.some(b => b.id === 'ranch-pen-0'));
+            await page.waitForFunction(() => maps.farm.buttons.some(b => b.id === 'ranch-locked'));
             await capture('restored');
+            assert.ok(!await page.evaluate(() => maps.farm.buttons.some(b => b.id.startsWith('ranch-pen'))));
             assert.deepEqual(await read(), before);
             assert.deepEqual(errors, []);
             console.log('PASS pasture: missing atlas, no pen action, manual retry, unchanged save');

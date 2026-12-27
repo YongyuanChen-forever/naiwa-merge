@@ -7,6 +7,8 @@ export type Page='tasks'|'meals'|'yard'|'picnic'|'land'|'ranch'|'animals'|'shop'
 /** Shared Cocos drawing surface. The caller owns input dispatch, storage and label reuse. */
 export interface FarmUI {
     g:Graphics; me:Farm; now:number; seed:number; pressed:string; teaRounds:number; online:boolean;
+    // When a goal led to this scene the sign should show that same route back.
+    returnTask?:{herd:boolean;animal:number;key:string};
     word(s:string,x:number,y:number,w:number,size?:number,color?:string,bold?:boolean):void;
     box(x:number,y:number,w:number,h:number,color:string,r?:number):void;
     area(id:string,x:number,y:number,w:number,h:number,run:()=>void):void;
@@ -16,6 +18,7 @@ export interface FarmUI {
     choose(crop:number,slot:number):void;
     findIngredient(crop:number,qty:number):void;
     findProduct(i:number):void;
+    ranchLocked():void;
     levels():void;
     cheer():void;
     face(index:number,x:number,y:number,scale:number):void;

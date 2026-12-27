@@ -1,16 +1,21 @@
+import {GROWTH_RULES} from './FarmCatalog';
+import {taskSign} from './FarmTasks';
 import type {Node} from 'cc';
 import {toolArt} from './FarmTools';
 import {dot,oval} from './FarmArt';
 import {productArt} from './FarmAnimalArt';
-import {Pasture,pens,productSpot} from './FarmPasture';
+import {Pasture,pens,productSpot,pastures,regionOf,berth} from './FarmPasture';
 import {cropIcon} from './FarmCrops';
 import type {FarmUI} from './FarmUI';
-import {CROPS,LIVESTOCK,penOf,spareFeed,reservedStock,ranchQuote,sellableProduct,husbandry,type Action,type Farm} from './FarmCore';
+import {ranchOpen,CROPS,LIVESTOCK,penOf,spareFeed,reservedStock,ranchQuote,sellableProduct,husbandry,type Action,type Farm} from './FarmCore';
 import {ingredient,ingredientButton} from './FarmIngredients';
 
 const milk='#FFFBE6',brown='#6F361D',green='#287554',gold='#FFD46A',ink='#214D39';
 type Trade='adopt'|'feedAnimal'|'sellProduct';
-interface Offer {kind:Trade;i:number;action:Action}
+interface Offer {kind:Trade;i:number;action:Action;guide:boolean}
+const sectionSize=2,shopSections=Math.ceil(LIVESTOCK.length/sectionSize);
+const gateCrop=CROPS.findIndex(c=>c.id===GROWTH_RULES.ranchGate);
+const firstPen=LIVESTOCK.findIndex(a=>a.id==='hen');
 const minutes=(i:number)=>LIVESTOCK[i].time/60+' 分钟';
 
 function lock(f:Farm,i:number){
@@ -34,15 +39,26 @@ function ribbon(ui:FarmUI,label:string,x:number,y:number,w:number,active=true){
 export class FarmRanch {
     readonly scene:Pasture;
     private shopPage=0;
+    private region=0;
     private focusSlot=-1;
     private focusTime=0;
     private offer:Offer|null=null;
     constructor(parent:Node,overlay:Node,private readonly refresh:()=>void){
         this.scene=new Pasture(parent,overlay,refresh);
     }
-    get marketFirst(){return this.shopPage*2;}
+    get marketFirst(){return this.shopPage*sectionSize;}
+    portrait(id:number,x:number,y:number,size:number){
+        if(!LIVESTOCK[id])return false;
+        if(!this.scene.ready){
+            if(!this.scene.error)this.scene.load();
+            return false;
+        }
+        this.scene.portrait(x,y,id,size);
+        return true;
+    }
     focus(slot:number){
-        this.shopPage=Math.floor(slot/2);
+        if(!LIVESTOCK[slot])return;
+        this.shopPage=Math.floor(slot/sectionSize);this.region=regionOf(slot);
         this.focusSlot=slot;this.focusTime=1.8;
     }
     shadeBadges(y:number,h:number){this.scene.shadeBadges(y,h);}
@@ -51,18 +67,56 @@ export class FarmRanch {
     private selector(ui:FarmUI){
         const y=-202;
         plaque(ui,0,y,309,53,'#FFE7AD');
+        if(shopSections>2){
+            const pair=LIVESTOCK.slice(this.marketFirst,this.marketFirst+sectionSize);
+            ui.word(pair.map(a=>a.name).join(' · ')+'   '+(this.shopPage+1)+'/'+shopSections,0,y,182,16,brown);
+            for(const step of [-1,1]){
+                const page=this.shopPage+step;
+                if(page<0||page>=shopSections)continue;
+                const x=step*119;
+                ui.box(x,y+1,53,39,green,12);ui.word(step<0?'‹':'›',x,y+2,43,27,milk);
+                ui.area('market-zone-'+page,x,y,62,56,()=>{this.shopPage=page;});
+            }
+            return;
+        }
         for(const j of [0,1]){
             const on=j===this.shopPage,x=j?74:-74;
             if(on)ui.box(x,y+1,146,41,green,13);
-            productArt(ui.g,x-49,y+1,j*2,30);
+            productArt(ui.g,x-49,y+1,j*sectionSize,30);
             ui.word(j?'鸭塘羊圈':'鸡舍牛棚',x+9,y+1,92,18,on?milk:brown);
-            const ready=ui.me.ranch?.pens.some((p,i)=>Math.floor(i/2)===j&&p.readyAt&&p.readyAt<=ui.now);
+            const ready=ui.me.ranch?.pens.some((p,i)=>Math.floor(i/sectionSize)===j&&p.readyAt&&p.readyAt<=ui.now);
             if(ready&&!on){
                 dot(ui.g,x+61,y+11,10,milk);
                 toolArt(ui.g,'check',x+61,y+11,18);
             }
             if(!on)ui.area('market-zone-'+j,x,y,148,54,()=>{this.shopPage=j;});
         }
+    }
+    private switchPasture(ui:FarmUI){
+        if(pastures.length<=1)return;
+        const page=(this.region+1)%pastures.length;
+        const ready=pastures[page].slots.find(i=>{
+            const at=penOf(ui.me,i).readyAt;
+            return at>0&&at<=ui.now;
+        });
+        plaque(ui,121,279,122,47);
+        ui.word('牧区 '+(this.region+1)+'/'+pastures.length+' ›',121,279,113,17,brown);
+        if(ready!==undefined)toolArt(ui.g,'check',168,296,22);
+        ui.area('pasture-page-'+page,121,279,122,56,()=>{
+            this.scene.stopFlights();this.region=page;this.focusSlot=-1;
+        });
+    }
+    private preview(ui:FarmUI){
+        // No empty-pen purchase hit boxes exist before the gate opens.
+        const {g}=ui;
+        plaque(ui,0,-42,299,230);
+        ui.word('后山牧场',0,41,171,22,ink);
+        dot(g,-101,41,15,'#F5CF8A');dot(g,101,41,15,'#F5CF8A');
+        productArt(g,-101,41,firstPen,28);productArt(g,101,41,1,28);
+        ui.box(0,-26,256,75,'#F3EAC4',17);
+        cropIcon(g,-89,-25,gateCrop,53);
+        ui.word('收完'+CROPS[gateCrop].name+'开放',28,-25,166,22,brown);
+        ui.button('去做种植任务  ›',0,-105,221,ui.ranchLocked,green,54,18,'','ranch-locked');
     }
     private assembled(ui:FarmUI){
         if(this.scene.ready)return true;
@@ -85,7 +139,7 @@ export class FarmRanch {
             this.refresh();
             return;
         }
-        for(let i=0;i<pens.length;i++){
+        for(const i of pastures[this.region].slots){
             const key='ranch-pen-'+i;
             for(const b of buttons)if(b.id===key){
                 const at=this.scene.hitCenter(i);
@@ -97,11 +151,13 @@ export class FarmRanch {
 
     // Two adjacent stalls on the animal side of the existing shop.
     market(ui:FarmUI){
+        if(!ranchOpen(ui.me)){this.preview(ui);return;}
         this.selector(ui);
         if(!this.assembled(ui))return;
         const {g,me}=ui;
-        for(let local=0;local<2;local++){
+        for(let local=0;local<sectionSize;local++){
             const i=this.marketFirst+local,a=LIVESTOCK[i];
+            if(!a)continue;
             const x=local?83:-83,p=penOf(me,i),id='market-animal-'+i;
             const locked=lock(me,i);
             ui.box(x,-9,160,302,'#4B271B',55);
@@ -135,16 +191,19 @@ export class FarmRanch {
         ui.box(0,-164,365,19,brown,7);ui.box(0,-159,363,13,'#F8AE51',5);
         ui.box(0,-155,355,3,'#FFEF9C',1);
 
-        ui.button('去牧场看看  ›',0,-263,251,()=>ui.change('ranch'),gold,49,18,'','market-ranch');
+        ui.button('去牧场看看  ›',0,-263,251,()=>{this.region=regionOf(this.marketFirst);ui.change('ranch');},gold,49,18,'','market-ranch');
     }
 
     draw(ui:FarmUI){
         const {g,me,now}=ui;
         if(!this.assembled(ui))return;
-        this.scene.show(me,now);
+        this.scene.show(me,now,this.region);
+        if(!ranchOpen(me)){this.preview(ui);return;}
+        this.switchPasture(ui);
+        taskSign(ui,0,279,true);
         const reserved=reservedStock(me,now);
-        for(let i=0;i<pens.length;i++){
-            const a=LIVESTOCK[i],p=penOf(me,i),x=i%2?105:-105,y=i<2?76:-119;
+        for(const i of pastures[this.region].slots){
+            const local=berth(i),a=LIVESTOCK[i],p=penOf(me,i),x=local%2?105:-105,y=local<2?76:-119;
             const waiting=p.readyAt>now,done=!!p.readyAt&&!waiting;
             const crop=CROPS[a.feed],spare=spareFeed(me,i,now);
             const locked=lock(me,i),goal=reserved[a.feed]+1;
@@ -152,7 +211,8 @@ export class FarmRanch {
             const visit=()=>{
                 if(!p.owned){
                     if(locked)ui.levels();
-                    else {this.shopPage=Math.floor(i/2);ui.change('animals');}
+                    else if(i===firstPen&&!me.ranch?.pens.some(p=>p.owned))this.ask(ui,'adopt',i,true);
+                    else {this.shopPage=Math.floor(i/sectionSize);ui.change('animals');}
                 }else if(done){
                     if(ui.play(collect))this.scene.collect(i);
                 }else if(waiting){this.scene.react(i);ui.tip('吃饱啦，等一会儿来收'+a.product);}
@@ -197,7 +257,7 @@ export class FarmRanch {
             }else if(done){
                 plaque(ui,x,y,130,49,green);
                 productArt(g,x-38,y+1,i,36);
-                ui.word('收'+a.product,x+17,y+1,76,19,milk);
+                ui.word(a.collectLabel,x+17,y+1,76,19,milk);
             }else{
                 const label=spare?'喂'+crop.name+' ×1':ingredientButton(ingredient(me,{i:a.feed,qty:goal},now),now);
                 const held=!spare&&me.stock[a.feed]>0;
@@ -213,8 +273,19 @@ export class FarmRanch {
     }
     private tray(ui:FarmUI){
         const {g,me}=ui;
+        if(!me.ranch?.pens.some(p=>p.owned)&&pastures[this.region].slots.includes(firstPen)){
+            const hen=LIVESTOCK[firstPen];
+            plaque(ui,0,-238,354,103);
+            this.scene.portrait(-129,-234,firstPen,78);
+            ui.word(hen.name,-36,-218,91,20,ink);
+            cropIcon(g,-67,-252,hen.feed,32);
+            ui.word(CROPS[hen.feed].name+' ×1',-13,-251,74,16,brown);
+            ribbon(ui,'领养 '+hen.cost+' 金币',101,-237,125);
+            ui.area('ranch-first',101,-237,131,65,()=>this.ask(ui,'adopt',firstPen,true));
+            return;
+        }
         plaque(ui,0,-238,364,106,'#FFE5A1');
-        for(let i=0;i<pens.length;i++){
+        for(const i of pastures[this.region].slots){
             const {x,y}=productSpot(i),a=LIVESTOCK[i];
             const qty=penOf(me,i).stock,free=sellableProduct(me,i,ui.now);
             ui.box(x,-237,83,87,free?green:'#FFF7D8',11);
@@ -230,11 +301,11 @@ export class FarmRanch {
         }
     }
 
-    private ask(ui:FarmUI,kind:Trade,i:number){
+    private ask(ui:FarmUI,kind:Trade,i:number,guide=false){
         const a=LIVESTOCK[i],qty=sellableProduct(ui.me,i,ui.now);
         const terms=kind==='adopt'?{cost:a.cost}:kind==='feedAnimal'?{qty:1}:{qty,cost:qty*a.sell};
         this.scene.stopFlights();
-        this.offer={kind,i,action:{type:kind,slot:i,quote:ranchQuote(ui.me,i,ui.now),...terms}};
+        this.offer={kind,i,guide,action:{type:kind,slot:i,quote:ranchQuote(ui.me,i,ui.now),...terms}};
     }
     drawer(ui:FarmUI){
         const offer=this.offer;
@@ -244,7 +315,7 @@ export class FarmRanch {
         const missing=buy?Math.max(0,a.cost-me.coins):0;
         const stale=ranchQuote(me,i,now)!==action.quote;
         // Keep confirmation outside the original animal / product hit band.
-        const dy=feed&&i<2?96:buy||feed?-107:0;
+        const dy=offer.guide||feed&&berth(i)<2?96:buy||feed?-107:0;
         ui.modal(dy-27,266,()=>this.reset());
         plaque(ui,0,dy-27,353,266);
         const title=buy?'领养'+a.name:feed?'给'+a.name+'喂食':'出售'+a.product+' ×'+action.qty;
@@ -274,7 +345,7 @@ export class FarmRanch {
             if(this.offer!==offer)return;
             this.reset();
             if(ui.play(action)){
-                if(buy)ui.change('ranch');
+                if(buy){this.region=regionOf(i);ui.change('ranch');}
                 if(buy||feed)this.scene.react(i);
             }
         },green,55,18,'','ranch-confirm');

@@ -1,7 +1,9 @@
+import {GROWTH_RULES} from './FarmCatalog';
+import {pastures} from './FarmPasture';
 import type {Graphics} from 'cc';
 import {paint} from '../render/UIPrimitives';
 import {dot,oval,produce} from './FarmArt';
-import {CROPS,LIVESTOCK,type Meal,dailyMenu,dayOf,extraValue,order,PICNIC,reservedStock,saleQuote,
+import {CROPS,LIVESTOCK,ranchOpen,penOf,type Meal,dailyMenu,dayOf,extraValue,order,PICNIC,reservedStock,saleQuote,
     sellableProduct,sharedPicnic,yardOf} from './FarmCore';
 import {productArt} from './FarmAnimalArt';
 import {dish} from './FarmDishes';
@@ -11,11 +13,11 @@ import type {FarmUI} from './FarmUI';
 
 const ink='#254D39',milk='#FFFCED',brown='#784423',gold='#FFD46A',green='#287554';
 const wood='#713719',sun='#FFDA88',warn='#A83A22';
-const sheetSize=4,detailSize=6;
+const sheetSize=4,detailSize=6,columns=3,rowsPerShelf=2,capacity=columns*rowsPerShelf;
 
 type Drawer=
     | {kind:'crop';crop:number;quote:string}
-    | {kind:'sale';crop?:number;quote:string}
+    | {kind:'sale';crop?:number;quote:string;page?:number;extra?:boolean}
     | {kind:'journal';lines:string[];page:number};
 
 function polygon(g:Graphics,color:string,...p:number[]){
@@ -98,43 +100,67 @@ function basket(ui:FarmUI,x:number,y:number,i:number,n:number,free=n){
     }
 }
 
-function supplies(ui:FarmUI){
-    const {g,me:f,now}=ui,pens=f.ranch?.pens,y=-140;
+function supplies(ui:FarmUI,region:number,turn:()=>void){
+    const {g,me:f,now}=ui,pens=ranchOpen(f)?f.ranch?.pens:undefined,y=-140;
     ui.box(0,y-3,350,78,wood,15);
     ui.box(0,y,344,73,'#F9CA79',13);
     ui.box(0,y+1,340,69,'#FFE5A2',11);
-    const bag=pens?-131:-41,cy=y+(pens?12:2);
-    oval(g,bag+2,cy-17,20,4,wood,68);
-    toolArt(g,'bag',bag,cy,pens?36:41);
-    ui.word('肥料 ×'+f.bags,pens?bag:bag+54,pens?y-17:y+1,pens?69:88,17,wood);
-    if(!pens)return;
-    // One tall hit area per pasture, leaving the fertilizer off both targets.
-    const split=pens.length>2;
+    const more=!!pens&&pastures.length>1;
+    const bag=pens?-131:-132,cy=y+(more?17:pens?12:2);
+    if(!more)oval(g,bag+2,cy-17,20,4,wood,68);
+    toolArt(g,'bag',bag,cy,more?32:pens?36:41);
+    if(more){
+        ui.word('×'+f.bags,bag+27,cy,32,14,wood);
+        ui.box(bag,y-16,75,28,green,9);
+        ui.word('牧区 '+(region+1)+' ›',bag,y-16,69,15,milk);
+        ui.area('stock-next-region',bag,y-8,78,56,turn);
+    }else ui.word('肥料 ×'+f.bags,pens?bag:bag+59,pens?y-17:y+1,pens?74:88,17,wood);
+    if(!pens){
+        const open=ranchOpen(f);
+        ui.box(78,y,153,49,open?green:milk,14);
+        if(open)productArt(g,27,y,0,35);
+        else produce(g,27,y,CROPS.findIndex(c=>c.id===GROWTH_RULES.ranchGate),.71);
+        ui.word(open?'去牧场  ›':'后山牧场  ›',93,y,103,16,open?milk:brown);
+        ui.area('stock-pasture',78,y,154,62,()=>ui.change('ranch'));
+        return;
+    }
+    const slots=pastures[region].slots.filter(i=>!!pens[i]);
+    if(!slots.length){
+        ui.button('去牧区看看  ›',41,y,198,()=>ui.findProduct(pastures[region].slots[0]),green,47,16,'','stock-pasture');
+        return;
+    }
+    // No single product shrinks to fit extra zones. Each shelf targets the
+    // matching area and prefers an owned animal over a purchase prospect.
+    const split=slots.length>2;
     ui.box(-93,y,2,58,'#D8984C',1);
     if(split)ui.box(37,y,2,58,'#D8984C',1);
-    for(const [i,pen] of pens.entries()){
-        const x=split?(i<2?-40:90):-43+i*98,py=y+(split?(i%2?-16:17):0);
+    slots.forEach((i,k)=>{
+        const pen=penOf(f,i),x=split?(k<2?-40:90):-43+k*98,py=y+(split?(k%2?-16:17):0);
         const free=sellableProduct(f,i,now),held=free<pen.stock;
         productArt(g,x-31,py,i,split?33:41);
         ui.word(LIVESTOCK[i].product+' ×'+pen.stock,x+16,py+(held?8:0),65,16,wood);
         if(held)ui.word(free?'可卖 '+free:'已预留',x+16,py-8,65,14,green);
-    }
-    if(split){
-        for(const i of [0,2]){
-            const x=i?102:-28;
-            ui.word('›',x+50,y,19,26,green);
-            ui.area(i?'stock-products-2':'stock-products',x,y,126,76,()=>ui.findProduct(i));
+    });
+    for(let k=0;k<slots.length;k+=2){
+        const group=slots.slice(k,k+2),slot=group.find(i=>penOf(f,i).owned)??slots[k];
+        const x=split?(k?102:-28):39;
+        if(split)ui.word('›',x+50,y,19,26,green);
+        else{
+            ui.word('牧场',134,y+11,48,17,green);
+            ui.word('货架 ›',138,y-11,56,17,green);
         }
-    }else{
-        ui.word('牧场',134,y+11,48,17,green);
-        ui.word('货架 ›',138,y-11,56,17,green);
-        ui.area('stock-products',39,y,260,76,()=>ui.findProduct(0));
+        ui.area(k?'stock-products-'+slots[k]:'stock-products',x,y,split?126:260,76,()=>ui.findProduct(slot));
     }
 }
 
 export class FarmPanels {
     private sheet:Drawer|null=null;
     private page=0;
+    private shelfPage=0;
+    private region=0;
+    focus(crop:number){
+        if(CROPS[crop])this.shelfPage=Math.floor(crop/capacity);
+    }
     get open(){return this.sheet!==null;}
     reset(){this.sheet=null;this.page=0;}
 
@@ -157,34 +183,44 @@ export class FarmPanels {
             ui.box(x,26,23,447,wood,9);ui.box(x-1,27,17,444,'#C77A39',7);
             ui.box(x-6,30,4,433,'#F9B964',2);
         }
-        ui.box(0,240,346,86,wood,15);ui.box(0,243,340,80,'#EDB163',13);
-        ui.box(0,245,335,77,milk,13);
-        for(const x of [-140,140])peg(g,x,281);
-        produce(g,-137,245,o.i,1.13);
-        ui.word((sharedPicnic(f)?'野餐单':'订单')+'  '+CROPS[o.i].name+' ×'+o.qty,-29,259,164,18);
-        toolArt(g,'coin',-78,232,22);
-        ui.word(String(o.price),-47,232,40,16,brown);
-        ui.word('6 经验',9,232,62,15,brown);
-        if(lack>0)ui.word(f.stock[o.i]?'还缺 '+lack+' 个':'待备货',107,245,101,16,brown);
-        else ui.button('交付',107,245,98,()=>ui.play({type:'order',slot:o.id}),green,60,17,'order','stock-order');
+        const pages=Math.ceil(CROPS.length/capacity),paged=pages>1,tag=paged?218:245;
+        if(paged){
+            ui.box(0,291,318,50,wood,15);ui.box(0,293,312,46,milk,13);
+            this.pager(ui,this.shelfPage,pages,293,p=>{this.shelfPage=p;},'stock');
+        }
+        ui.box(0,tag-5,346,86,wood,15);ui.box(0,tag-2,340,80,'#EDB163',13);
+        ui.box(0,tag,335,77,milk,13);
+        for(const x of [-140,140])peg(g,x,tag+36);
+        produce(g,-137,tag,o.i,1.13);
+        ui.word((sharedPicnic(f)?'野餐单':'订单')+'  '+CROPS[o.i].name+' ×'+o.qty,-29,tag+14,164,18);
+        toolArt(g,'coin',-78,tag-13,22);
+        ui.word(String(o.price),-47,tag-13,40,16,brown);
+        ui.word('6 经验',9,tag-13,62,15,brown);
+        if(lack>0)ui.word(f.stock[o.i]?'还缺 '+lack+' 个':'待备货',107,tag,101,16,brown);
+        else ui.button('交付',107,tag,98,()=>ui.play({type:'order',slot:o.id}),green,60,17,'order','stock-order');
 
         let retained=0,available=0,kinds=0;
-        for(let row=0;row<2;row++){
-            const y=127-156*row;
+        f.stock.forEach((n,i)=>{
+            const free=Math.max(0,n-keep[i]);
+            retained+=n-free;available+=free;
+            if(free)kinds++;
+        });
+        for(let row=0;row<rowsPerShelf;row++){
+            const y=paged?102-137*row:127-156*row;
             shelf(ui,y-35);
-            for(let col=0;col<3;col++){
-                const i=3*row+col,x=(col-1)*116,n=f.stock[i],free=Math.max(0,n-keep[i]);
-                retained+=n-free;available+=free;
-                if(free)kinds++;
+            for(let col=0;col<columns;col++){
+                const i=capacity*this.shelfPage+columns*row+col;
+                if(!CROPS[i])continue;
+                const x=(col-1)*116,n=f.stock[i]??0,free=Math.max(0,n-keep[i]);
                 const id='stock-crop-'+i;
                 basket(ui,x,y-(ui.pressed===id?3:0),i,n,free);
                 ui.box(x,y-52,97,33,wood,9);
                 ui.box(x,y-50,94,30,n?milk:'#F1D5A5',8);
                 ui.word(CROPS[i].name+(n?' ×'+n+' ›':''),x,y-50,89,17,n?green:brown,!!n);
-                if(n)ui.area(id,x,y,111,140,()=>{this.sheet={kind:'crop',crop:i,quote};});
+                if(n)ui.area(id,x,y,111,paged?132:140,()=>{this.sheet={kind:'crop',crop:i,quote};});
             }
         }
-        supplies(ui);
+        supplies(ui,this.region,()=>{this.region=(this.region+1)%pastures.length;});
         const cy=-240;
         ui.box(0,cy-4,358,102,wood,22);
         ui.box(0,cy-1,354,100,'#E8A34F',21);
@@ -199,7 +235,10 @@ export class FarmPanels {
         // Never expand a direct sale over the former preview target on the right.
         if(extra){
             ui.button(label+'  +'+extra+' 金币',-52,cy,218,
-                ()=>ui.play({type:'sellExtra',slot:dayOf(now),quote}),green,61,17,'','stock-extra');
+                ()=>{
+                    if(paged)this.sheet={kind:'sale',extra:true,quote};
+                    else ui.play({type:'sellExtra',slot:dayOf(now),quote});
+                },green,61,17,'','stock-extra');
             if(!retained)toolArt(g,'sell',112,cy,51);
         }
         else ui.word('蔬果已全部预留',-55,cy,200,17,brown);
@@ -255,15 +294,18 @@ export class FarmPanels {
 
     private confirmSale(ui:FarmUI,s:Extract<Drawer,{kind:'sale'}>){
         const {crop,quote}=s,{me:f,now,g}=ui,keep=reservedStock(f,now);
-        const items=CROPS.map((_,i)=>i).filter(i=>f.stock[i]&&(crop===undefined||i===crop));
-        const single=items.length===1,height=252+items.length*48,top=height-274;
+        const selling=(i:number)=>s.extra?Math.max(0,f.stock[i]-keep[i]):f.stock[i];
+        const items=CROPS.map((_,i)=>i).filter(i=>selling(i)&&(crop===undefined||i===crop));
+        const page=s.page??0,pages=Math.ceil(items.length/capacity),paged=pages>1;
+        const single=items.length===1,height=252+Math.min(items.length,capacity)*48+(paged?53:0),top=height-274;
         this.paper(ui,top-height/2,height);
-        ui.word(single?'确认出售':'卖完蔬果',0,top-40,260,23,brown);
-        let total=0,loss=0;
-        items.forEach((i,k)=>{
-            const y=top-89-k*48,n=f.stock[i],held=Math.min(n,keep[i]);
+        ui.word(single?'确认出售':s.extra?'卖出多余蔬果':'卖完蔬果',0,top-40,260,23,brown);
+        const total=items.reduce((sum,i)=>sum+selling(i)*CROPS[i].sell,0);
+        const loss=s.extra?0:items.reduce((sum,i)=>sum+Math.min(f.stock[i],keep[i]),0);
+        if(paged)this.pager(ui,page,pages,-77,p=>{s.page=p;},'sale');
+        items.slice(page*capacity,(page+1)*capacity).forEach((i,k)=>{
+            const y=top-89-k*48,n=selling(i),held=s.extra?0:Math.min(n,keep[i]);
             const amount=n*CROPS[i].sell;
-            total+=amount;loss+=held;
             produce(g,-134,y,i,.82);
             ui.word(CROPS[i].name+' ×'+n,-69,y,90,16);
             if(single)ui.word('每个 '+CROPS[i].sell+' 金币',76,y,141,16,brown);
@@ -274,9 +316,9 @@ export class FarmPanels {
         });
         ui.box(0,-109,303,2,'#E7D4A8',1);
         ui.word(loss?'会卖掉 '+loss+' 个预留食材，交单需重新备货':'本次不含预留食材',0,-145,319,16,loss?warn:ink);
-        ui.button('确认卖出  +'+total+' 金币',-58,-220,198,()=>{
+        ui.button((paged?'全部货架':'确认卖出')+'  +'+total+' 金币',-58,-220,198,()=>{
             this.sheet=null;
-            ui.play({type:crop===undefined?'sellAll':'sell',slot:dayOf(now),crop,quote});
+            ui.play({type:s.extra?'sellExtra':crop===undefined?'sellAll':'sell',slot:dayOf(now),crop,quote});
         },gold,61,17,'','stock-confirm');
         ui.button('取消',111,-220,93,()=>{this.sheet=null;},'#F2E5C7',61,17,'','panel-cancel');
     }
@@ -460,16 +502,16 @@ export class FarmPanels {
         ui.area('meals-yard',0,-250,313,54,goYard);
     }
 
-    private pager(ui:FarmUI,page:number,count:number,y:number,move:(page:number)=>void){
+    private pager(ui:FarmUI,page:number,count:number,y:number,move:(page:number)=>void,id='diary'){
         if(count<=1)return;
         if(page>0){
             ui.word('‹ 上一页',-101,y,91,16,green);
-            ui.area('diary-prev',-101,y,107,53,()=>move(page-1));
+            ui.area(id+'-prev',-101,y,107,53,()=>move(page-1));
         }
         ui.word((page+1)+' / '+count,5,y,76,15,brown,false);
         if(page+1<count){
             ui.word('下一页 ›',112,y,93,16,green);
-            ui.area('diary-next',112,y,107,53,()=>move(page+1));
+            ui.area(id+'-next',112,y,107,53,()=>move(page+1));
         }
     }
 

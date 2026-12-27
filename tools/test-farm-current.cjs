@@ -11,7 +11,7 @@ const src = resolve(__dirname, '../assets/scripts/physics-v2');
 const store = resolve(src, '../../vendor/wechat-minigame-kit/src/store.js');
 const legacy = resolve(__dirname, '../development/naiwa-1.1.8/FarmBook.ts');
 registerHooks({resolve(id, context, next) {
-    if (id === './FarmCore' || id === './FarmBook')
+    if (/^\.\/Farm\w+$/.test(id))
         return { shortCircuit: true, url: new URL(id + '.ts', context.parentURL).href };
     if (id === '../../vendor/wechat-minigame-kit/src/store.js')
         return { shortCircuit: true, url: pathToFileURL(store).href };
@@ -35,8 +35,17 @@ const seed = (slot, crop = 0) => ({ type: 'plant', slot, crop });
 const buy = (qty, crop = 0) => ({ type: 'buy', qty, crop, cost: CROPS[crop].cost * qty });
 const buyPlant = { type: 'buyPlant', slot: 0, crop: 0, cost: 3 };
 const expand = slot => ({ type: 'expand', slot, cost: areaCost(slot) });
-const claim = (slot, now = T, type = 'claimDaily') => ({ type, slot, crop: dayOf(now) });
-const growth = (slot, now = T) => claim(slot, now, 'claimGrowth');
+// These regression cases start with 1.1.15 tasks. Fresh-board sampling is exercised separately.
+function oldBoard(f, gate = false) {
+    if (gate) { f.level = Math.max(f.level,3); f.picked = Math.max(f.picked,12); }
+    f.yard ??= { day:dayOf(T), pick:-1, rank:0, done:false, made:0, owned:[0,0,0], styles:[0,0,0] };
+    f.tasks = {version:1,id:gate?8:1,count:gate?3:0,day:dayOf(T),done:1,claimed:0,gems:0};
+    return f;
+}
+const claim = (slot, now = T) => ({ type:'claimDaily', slot, crop:dayOf(now),
+    quote:'daily:'+dayOf(now)+':'+slot+':'+['login','harvest','water'][slot]+':1' });
+const growth = (slot, now = T) => ({type:'claimGrowth',slot,crop:dayOf(now),
+    quote:'grow:'+Math.floor((slot-1)/12)+':'+(slot%2?'plant':'harvest')+':'+CROPS[Math.floor(((slot-1)%12)/2)].id});
 const bag = { type: 'bag', cost: BAG_COST };
 const sale = (f, type, crop) => ({ type, crop, slot: dayOf(T), quote: saleQuote(f, T) });
 function denied(f, a, reason, now = T, target) {
@@ -73,7 +82,7 @@ function ranch(f, type, slot = 0, now = T) {
 }
 
 test('a legacy visit and rejected purchases do not initialize the ranch or charge anything', () => {
-    const p = fixture(f => { delete f.ticket; delete f.picnic; });
+    const p = fixture(f => { delete f.ticket; delete f.picnic; oldBoard(f,true); });
     const before = p.raw, book = new FarmBook(p, T), f = book.data.self, hen = ranch(f, 'adopt');
     assert.deepEqual(penOf(f, 0), { owned: false, readyAt: 0, stock: 0 });
     assert.equal(spareFeed(f, 0, T), 0);
@@ -81,7 +90,7 @@ test('a legacy visit and rejected purchases do not initialize the ranch or charg
     for (const slot of [-1, 0.5, 4, '0', undefined]) denied(f, { ...hen, slot }, /牧场动物/);
     denied(f, { ...hen, quote: undefined }, /更新/);
     denied(f, { ...hen, slot: 1 }, /更新/);
-    denied(f, ranch(f, 'adopt', 1), /解锁/);
+    denied(f, ranch(f, 'adopt', 1), /金币不足/);
     denied(f, ranch(f, 'feedAnimal'), /购买/);
     denied(f, { ...hen, qty: 2 }, /价格/);
     assert.match(book.play({ ...hen, cost: 1 }, T), /价格/);
@@ -95,17 +104,19 @@ test('a legacy visit and rejected purchases do not initialize the ranch or charg
         [1, 22, f.stock, f.seeds, f.plots]);
     assert.equal(penOf(fresh, 0).owned, true);
     assert.equal(penOf(fresh, 1).owned, false);
-    fresh.level = 2;
+    fresh.level = 3;
     denied(fresh, ranch(fresh, 'adopt', 1), /金币不足/);
 });
 
 test('feed never takes reserved carrots or corn, even if the confirmation predates an order', () => {
+    // A level-two farm with a pre-existing hen may still start a corn recipe and adopt a cow.
     const f = cornOrder();
     f.picnic = 2;
-    f.coins = 83;
+    f.coins = 65;
     f.stock[0] = 4;
     f.stock[2] = 12;
-    act(f, ranch(f, 'adopt', 0), T);
+    f.ranch = { version:1, revision:1, at:T, pens:[true,false].map(owned=>({owned,readyAt:0,stock:0})) };
+    assert.ok(validFarm(f));
     act(f, ranch(f, 'adopt', 1), T);
     const early = ranch(f, 'feedAnimal', 1);
     assert.equal(spareFeed(f, 1, T), 4);
@@ -132,7 +143,7 @@ test('feed never takes reserved carrots or corn, even if the confirmation predat
 });
 
 test('one feeding survives reload, matures offline only once, and can be collected independently', () => {
-    const p = fixture(f => { f.level = 2; f.coins = 83; f.stock[0] = 5; f.stock[2] = 1; });
+    const p = fixture(f => { oldBoard(f,true); f.coins = 83; f.stock[0] = 5; f.stock[2] = 1; });
     const book = new FarmBook(p, T);
     for (const i of [0, 1]) {
         book.play(ranch(book.data.self, 'adopt', i), T);
@@ -162,7 +173,7 @@ test('one feeding survives reload, matures offline only once, and can be collect
 
 test('product sales quote the entire batch, cannot replay, and never consume current production', () => {
     const f = makeFarm(T);
-    f.level = 2; f.coins = 83;
+    oldBoard(f,true); f.coins = 83;
     f.stock[0] = 6; f.stock[2] = 3;
     for (const i of [0, 1]) act(f, ranch(f, 'adopt', i), T);
     const firstFeed = ranch(f, 'feedAnimal');
@@ -195,7 +206,7 @@ test('product sales quote the entire batch, cannot replay, and never consume cur
 });
 
 test('ranch actions reject visitors, changed inventory, rollback and unsafe totals without mutation', () => {
-    const f = makeFarm(T), other = makeFarm(T);
+    const f = oldBoard(makeFarm(T),true), other = makeFarm(T);
     for (const type of ['adopt', 'feedAnimal', 'collectAnimal', 'sellProduct'])
         denied(f, ranch(other, type), /只能帮忙/, T, other);
     act(f, ranch(f, 'adopt'), T);
@@ -212,7 +223,7 @@ test('ranch actions reject visitors, changed inventory, rollback and unsafe tota
 });
 
 test('malformed and unknown ranch records cannot be cleared or overwritten', () => {
-    const p = fixture(f => { act(f, ranch(f, 'adopt'), T); });
+    const p = fixture(f => { oldBoard(f,true);act(f, ranch(f, 'adopt'), T); });
     const saved = p.raw;
     for (const corrupt of [
         f => f.ranch = null, f => f.ranch.version++, f => f.ranch.at = -1, f => f.ranch.revision = 0,
@@ -220,7 +231,7 @@ test('malformed and unknown ranch records cannot be cleared or overwritten', () 
         f => f.ranch.pens[0].stock = 0.5, f => f.ranch.pens[0].readyAt = T+60001,
         f => f.ranch.collected = -1, f => f.ranch.collected = 1.5, f => f.ranch.collected = 3,
         f => f.ranch.pens.push({ owned: false, readyAt: 0, stock: 0 }),
-        f => { f.ranch.revision = 2; f.ranch.pens[1].owned = true; },
+        f => { f.ranch.revision = 1; f.ranch.pens[1].owned = true; },
     ]) {
         const payload = JSON.parse(saved);
         corrupt(payload.data.self);
@@ -250,20 +261,21 @@ function raise(f, i, n, now = T) {
 }
 
 test('husbandry advances only on collection; each new animal requires both tracks', () => {
-    const f = makeFarm(T);
+    const f = oldBoard(makeFarm(T),true);
     f.coins = 500; f.stock.fill(20);
     act(f, ranch(f, 'adopt'), T);
-    assert.deepEqual(husbandry(f), { level: 1, xp: 0, need: 3 });
+    assert.deepEqual(husbandry(f), { level: 1, xp: 0, need: 6 });
     let now = raise(f, 0, 2);
-    assert.deepEqual(husbandry(f), { level: 1, xp: 2, need: 3 });
+    assert.deepEqual(husbandry(f), { level: 1, xp: 4, need: 6 });
     act(f, ranch(f, 'sellProduct'), now);
-    assert.deepEqual(husbandry(f), { level: 1, xp: 2, need: 3 });
-    assert.deepEqual([f.level, f.xp], [1, 0]);
-    denied(f, ranch(f, 'adopt', 2), /种植/, now);
-    f.level = 2;
+    assert.deepEqual(husbandry(f), { level: 1, xp: 4, need: 6 });
+    assert.deepEqual([f.level, f.xp], [3, 0]);
+    const younger=structuredClone(f);
+    delete younger.tasks; younger.level=1;
+    denied(younger, ranch(younger, 'adopt', 2), /种植/, now);
     denied(f, ranch(f, 'adopt', 2), /畜牧/, now);
     now = raise(f, 0, 1, now);
-    assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 5 });
+    assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 10 });
     const adopt = ranch(f, 'adopt', 2, now);
     denied(f, { ...adopt, cost: 94 }, /价格/, now);
     denied(f, ranch(f, 'feedAnimal', 2), /购买/, now);
@@ -271,12 +283,13 @@ test('husbandry advances only on collection; each new animal requires both track
     act(f, adopt, now);
     assert.deepEqual([f.coins, f.ranch.version, f.ranch.pens.length], [401, 2, 4]);
     now = raise(f, 2, 4, now);
-    assert.deepEqual(husbandry(f), { level: 2, xp: 4, need: 5 });
-    denied(f, ranch(f, 'adopt', 3), /种植/, now);
-    f.level = 3;
+    assert.deepEqual(husbandry(f), { level: 2, xp: 8, need: 10 });
+    const young=structuredClone(f);
+    delete young.tasks; young.level=2;
+    denied(young, ranch(young, 'adopt', 3), /种植/, now);
     denied(f, ranch(f, 'adopt', 3), /畜牧/, now);
     now = raise(f, 2, 1, now);
-    assert.deepEqual(husbandry(f), { level: 3, xp: 0, need: 7 });
+    assert.deepEqual(husbandry(f), { level: 3, xp: 0, need: 14 });
     assert.equal(now, T + 3*60000 + 5*120000);
     assert.deepEqual([f.stock[1], penOf(f, 2).stock], [15, 5]);
     assert.match(act(f, ranch(f, 'sellProduct', 2), now), /鸭蛋/);
@@ -285,7 +298,7 @@ test('husbandry advances only on collection; each new animal requires both track
     assert.equal(woolAt, now + 300000);
     assert.match(act(f, ranch(f, 'sellProduct', 3), woolAt), /羊毛/);
     assert.deepEqual([f.stock[3], f.coins, f.level, f.xp], [19, 401+60-160+32, 3, 0]);
-    assert.deepEqual(husbandry(f), { level: 3, xp: 1, need: 7 });
+    assert.deepEqual(husbandry(f), { level: 3, xp: 2, need: 14 });
     assert.ok(validFarm(f));
 });
 
@@ -298,7 +311,7 @@ test('a two-pen save keeps legacy stock, active timers and revision until a succ
     });
     const raw = p.raw, book = new FarmBook(p, T);
     assert.equal(book.issue, undefined);
-    assert.deepEqual(husbandry(book.data.self), { level: 1, xp: 0, need: 3 });
+    assert.deepEqual(husbandry(book.data.self), { level: 1, xp: 0, need: 6 });
     assert.match(book.play(ranch(book.data.self, 'adopt', 2), T), /畜牧/);
     assert.deepEqual([p.writes, p.raw], [0, raw]);
     let now = T;
@@ -335,14 +348,14 @@ test('a two-pen save keeps legacy stock, active timers and revision until a succ
 
 function kitchen(slots) {
     const f = makeFarm(T);
-    f.level = 2; f.coins = 300; f.stock.fill(10);
+    oldBoard(f,true); f.coins = 300; f.stock.fill(10);
     for (const i of slots) act(f, ranch(f, 'adopt', i), T);
     return f;
 }
 const take = (f, now = T, i = 2) => ({ type: 'takeMeal', slot: dayOf(now), crop: dailyMenu(f, now).choices[i].id });
 
 test('the bonus meal preserves both original options and freezes at acceptance across upgrades', () => {
-    const novice = makeFarm(T);
+    const novice = oldBoard(makeFarm(T),true);
     assert.equal(dailyMenu(novice, T).choices.length, 2);
     denied(novice, { type: 'takeMeal', slot: dayOf(T), crop: 8 }, /重新查看/);
     act(novice, take(novice, T, 1), T);
@@ -446,13 +459,13 @@ test('a new duck cannot eat reserved tomatoes; a meal level bonus cannot overflo
     act(f, ranch(f, 'adopt', 2, now+100), now+100);
     assert.equal(spareFeed(f, 2, now+100), 0);
     denied(f, ranch(f, 'feedAnimal', 2, now+100), /没有多余/, now+100);
-    f.xp = 35;
+    f.xp = f.level * 18 - 1;
     f.coins = Number.MAX_SAFE_INTEGER - 46;
     denied(f, serve, /超出/, now+100);
     f.coins -= 10;
     act(f, serve, now+100);
-    assert.deepEqual([f.coins, f.level, f.xp, f.stock[1], penOf(f, 0).stock], [Number.MAX_SAFE_INTEGER, 3, 11, 0, 2]);
-    assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 5 });
+    assert.deepEqual([f.coins, f.level, f.xp, f.stock[1], penOf(f, 0).stock], [Number.MAX_SAFE_INTEGER, 4, 11, 0, 2]);
+    assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 10 });
     assert.ok(validFarm(f));
 });
 
@@ -477,7 +490,7 @@ for (const fault of ['reject', 'uncertain']) {
     });
 
     test('ranch recovery after ' + fault + ' persists the original feeding and credits a sale once', () => {
-        const p = fixture(f => { f.stock[0] = 4; });
+        const p = fixture(f => { oldBoard(f,true);f.stock[0] = 4; });
         const book = new FarmBook(p, T);
         for (const [type, now] of [['adopt', T], ['feedAnimal', T], ['collectAnimal', T+60000], ['sellProduct', T+60000]]) {
             const intent = ranch(book.data.self, type);
@@ -587,13 +600,13 @@ test('insects and weeds can be cleared before or after watering without losing t
 
 test('legacy farm task previews are pure, with fresh objectives and a separate gift', () => {
     const p = fixture(f => {
-        f.picked = 20; f.stock[0] = 40; f.log = ['收获萝卜 ×4', '每日任务，钻石 +1'];
+        oldBoard(f);f.picked = 20; f.stock[0] = 40; f.log = ['收获萝卜 ×4', '每日任务，钻石 +1'];
         delete f.ticket; delete f.picnic;
     });
     const book = new FarmBook(p, T), f = book.data.self, saved = structuredClone(f);
     const { main, daily, day, blocked } = farmTasks(f, T);
     assert.deepEqual([day, blocked, diamonds(f)], [dayOf(T), false, 0]);
-    assert.deepEqual(main, { id: 1, kind: 'plant', crop: 0, count: 0, goal: 3,
+    assert.deepEqual(main, { key:'grow:0:plant:radish', animal:-1, id: 1, kind: 'plant', crop: 0, count: 0, goal: 3,
         level: 1, coins: 12, xp: 6, gems: 0, claimed: false });
     assert.deepEqual(daily.map(d => [d.id, d.kind, d.count, d.goal, d.gems, d.claimed]), [
         [0, 'login', 1, 1, 1, false], [1, 'harvest', 0, 1, 2, false], [2, 'water', 0, 1, 2, false],
@@ -616,7 +629,7 @@ test('legacy farm task previews are pure, with fresh objectives and a separate g
 
 test('only successful plantings count, including stock, single refills and full-field sowing', () => {
     const f = makeFarm(T), main = () => farmTasks(f, T).main;
-    f.seeds[0] = 1;
+    oldBoard(f);f.seeds[0] = 1;
     act(f, seed(1, 1), T);
     assert.equal(main().count, 0);
     act(f, seed(2), T);
@@ -690,7 +703,7 @@ test('five tours of growth goals unlock from a fresh farm with six beds and no g
 });
 
 test('the active helper gets credit for watering, an automatic visit or theft does not count', () => {
-    const p = fixture(f => { f.level = 2; f.seeds[2] = 1; });
+    const p = fixture(f => { oldBoard(f);f.level = 2; f.seeds[2] = 1; });
     const book = new FarmBook(p, T);
     book.play(seed(0, 2), T);
     book.refresh(T+120000);
@@ -708,31 +721,33 @@ test('the active helper gets credit for watering, an automatic visit or theft do
 });
 
 test('midnight in Beijing expires unclaimed daily rewards but preserves growth, diamonds and receipts', () => {
-    const f = makeFarm(T);
+    const f = oldBoard(makeFarm(T));
     act(f, { type: 'sow', crop: 0 }, T);
     act(f, { type: 'water', slot: 0 }, T);
     act(f, claim(0), midnight-1);
     assert.equal(farmTasks(f, midnight-1).daily[2].count, 1);
-    assert.deepEqual(farmTasks(f, midnight).daily.map(d => [d.count, d.claimed]),
-        [[1, false], [0, false], [0, false]]);
+    const next = farmTasks(f,midnight);
+    assert.ok(next.daily.every(d => !d.claimed && d.count === Number(d.kind==='login')));
     denied(f, claim(0), /日期已更新/, midnight);
     denied(f, growth(1), /日期已更新/, midnight);
-    denied(f, claim(2, midnight), /尚未完成/, midnight);
     act(f, growth(1, midnight), midnight);
-    act(f, claim(0, midnight), midnight);
     assert.equal(farmTasks(f, T).blocked, true);
     for (const action of [claim(0), growth(2), { type: 'daily' }]) denied(f, action, /校准/, T);
+    const stored = structuredClone(f.tasks.daily);
     act(f, { type: 'water', slot: 1 }, T);
-    denied(f, claim(2, midnight), /尚未完成/, midnight);
-    denied(f, claim(0, midnight), /已领取/, midnight);
+    assert.deepEqual(f.tasks.daily, stored);
     act(f, { type: 'reap' }, midnight);
-    act(f, claim(1, midnight), midnight);
-    assert.deepEqual([diamonds(f), farmTasks(f, midnight).main.count], [4, 3]);
+    const daily = farmTasks(f,midnight).daily.find(d=>d.count===d.goal);
+    assert.ok(daily);
+    const a={type:'claimDaily',slot:daily.id,quote:daily.key,crop:next.day};
+    act(f, a, midnight);
+    denied(f, a, /已领取/, midnight);
+    assert.deepEqual([diamonds(f), farmTasks(f, midnight).main.count], [1+daily.gems, 3]);
     const p = fixture(x => Object.assign(x, f)), book = new FarmBook(p, midnight);
     book.refresh(midnight+86400000);
     assert.equal(farmTasks(book.data.self, midnight).blocked, true);
     assert.match(book.play(growth(2, midnight), midnight), /校准/);
-    assert.equal(diamonds(new FarmBook(p, midnight).data.self), 4);
+    assert.equal(diamonds(new FarmBook(p, midnight).data.self), 1+daily.gems);
 });
 
 test('wrong task, forged terms, visitors and growth wallet overflow cannot issue rewards', () => {
@@ -761,7 +776,7 @@ test('invalid progress, impossible claims and unknown task versions never replac
         { gathered: -1 }, { gathered: 3 }, { day: -1 }, { day: dayOf(T)+1 }, { done: 0 }, { done: 3 }, { claimed: 2 }, { claimed: 8 },
         { gems: -1 }, { gems: 0.5 }, { gems: Number.MAX_SAFE_INTEGER }]) {
         const p = fixture(f => {
-            act(f, claim(0), T);
+            oldBoard(f);f.tasks.claimed=1;f.tasks.gems=1;
             f.tasks = update && { ...f.tasks, ...update };
             assert.equal(validFarm(f), false);
         });
@@ -776,7 +791,7 @@ test('invalid progress, impossible claims and unknown task versions never replac
 
 for (const fault of ['reject', 'uncertain']) {
     test('retry after ' + fault + ' preserves one growth reward, daily diamond and fertilizer transaction', () => {
-        const p = port(), book = new FarmBook(p, T);
+        const p = fixture(f=>oldBoard(f)), book = new FarmBook(p, T);
         book.play({ type: 'sow', crop: 0 }, T);
         for (const a of [growth(1), claim(0), bag]) {
             p.fault = fault;
@@ -790,13 +805,13 @@ for (const fault of ['reject', 'uncertain']) {
         }
         const f = new FarmBook(p, T).data.self;
         assert.deepEqual([f.coins, f.xp, f.bags, diamonds(f), farmTasks(f, T).main.id], [52, 6, 3, 0, 2]);
-        assert.equal(JSON.parse(p.raw).revision, 4);
+        assert.equal(JSON.parse(p.raw).revision, 11);
         assert.equal(p.writes, fault === 'uncertain' ? 4 : 7);
     });
 }
 
 test('a stale book cannot claim the same daily reward twice after reloading', () => {
-    const p = port(), first = new FarmBook(p, T), stale = new FarmBook(p, T);
+    const p = fixture(f=>oldBoard(f)), first = new FarmBook(p, T), stale = new FarmBook(p, T);
     first.play(claim(0), T);
     stale.play(claim(0), T);
     assert.equal(stale.issue, 'conflict');
@@ -806,7 +821,7 @@ test('a stale book cannot claim the same daily reward twice after reloading', ()
 });
 
 test('fertilizer preview is pure and capped at remaining time, one bag per planting', () => {
-    const f = makeFarm(T), feed = { type: 'feed', slot: 0 };
+    const f = oldBoard(makeFarm(T)), feed = { type: 'feed', slot: 0 };
     act(f, seed(0), T);
     const p = f.plots[0], before = structuredClone(f);
     assert.equal(feedAdvance(p, T), 15000);

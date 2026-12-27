@@ -1,6 +1,6 @@
 import type {Graphics} from 'cc';
 import {fillBox,paint} from '../render/UIPrimitives';
-import {diamonds,farmTasks,BAG_COST,CROPS,DOG_COST,DOG_DURATION,MAX_SEED_BUY,type Action} from './FarmCore';
+import {cropOpen,diamonds,farmTasks,BAG_COST,CROPS,DOG_COST,DOG_DURATION,MAX_SEED_BUY,type Action} from './FarmCore';
 import {dot,oval} from './FarmArt';
 import {cropIcon} from './FarmCrops';
 import type {FarmRanch} from './FarmRanch';
@@ -10,6 +10,9 @@ import {SHOP_NAME,type FarmUI} from './FarmUI';
 
 const wood='#643119',coffee='#522811',cream='#FFF8DF',green='#287554';
 const station=[-109,0,109] as const;
+// A shelf has a fixed screen capacity. New seed packets continue on another
+// shelf rather than shrinking the art, prices or touch rectangles.
+const shelfCapacity=station.length*2;
 
 // Work in local coordinates so the tool tray, the till and both shelves use one paper fold.
 class Cutout {
@@ -202,9 +205,30 @@ type Order=Exclude<Sheet,{mode:'pick'}>;
 
 export class FarmMarket {
     private sheet:Sheet|null=null;
+    private shelfPage=0;
+    focus(crop:number){
+        if(CROPS[crop])this.shelfPage=Math.floor(crop/shelfCapacity);
+    }
+    private get pages(){return Math.ceil(CROPS.length/shelfCapacity);}
+    private turn(ui:FarmUI,y:number,picking:boolean){
+        if(this.pages<=1)return;
+        if(picking)ui.word('种子  '+(this.shelfPage+1)+' / '+this.pages,0,y,152,17,cream);
+        else {
+            ui.box(0,219,74,19,wood,9);
+            ui.word((this.shelfPage+1)+' / '+this.pages,0,219,67,14,cream);
+        }
+        for(const step of [-1,1]){
+            const page=this.shelfPage+step;
+            if(page<0||page>=this.pages)continue;
+            const x=(picking?118:149)*step;
+            ui.box(x,y-3,58,46,wood,17);ui.box(x,y,55,44,'#FFE5A6',16);
+            ui.word(step<0?'‹':'›',x,y+2,48,31,green);
+            ui.area((picking?'picker-page-':'market-page-')+page,x,y,61,55,()=>{this.shelfPage=page;});
+        }
+    }
     get open(){return !!this.sheet;}
     reset(){this.sheet=null;}
-    pick(slot:number){this.sheet={mode:'pick',slot};}
+    pick(slot:number,crop?:number){if(crop!==undefined)this.focus(crop);this.sheet={mode:'pick',slot};}
     refill(slot:number,crop:number){this.sheet={mode:'refill',slot,crop};}
     bulk(crop:number){this.sheet={mode:'bulk',crop};}
     fertilizer(){this.sheet={mode:'bag'};}
@@ -225,6 +249,7 @@ export class FarmMarket {
             ranch.market(ui);
             return;
         }
+        this.turn(ui,246,false);
         this.row(ui,0,27);this.row(ui,1,-120);
         vine(ui.g,-174,90,1);vine(ui.g,173,-60,-1);
         this.supplies(ui);
@@ -232,9 +257,10 @@ export class FarmMarket {
     private row(ui:FarmUI,row:number,y:number,picker?:Extract<Sheet,{mode:'pick'}>){
         const {g,me}=ui,w=picker?344:row?371:354,h=picker?83:row?109:101;
         shelf(ui,y,w);
-        const products=CROPS.slice(row*3,row*3+3);
+        const start=this.shelfPage*shelfCapacity+row*station.length;
+        const products=CROPS.slice(start,start+station.length);
         products.forEach((c,k)=>{
-            const x=station[k],crop=k+row*3,id=(picker?'seed-pick-':'market-crop-')+crop;
+            const x=station[k],crop=k+start,id=(picker?'seed-pick-':'market-crop-')+crop;
             const selected=picker?picker.slot<0&&ui.seed===crop:this.sheet?.mode==='buy'&&this.sheet.crop===crop;
             const lift=ui.pressed===id?-4:selected?7:0,cy=y+10+h/2+lift;
             oval(g,x+7,y+13,h*.46,8,coffee,130);oval(g,x+1,y+12,h*.37,5,coffee,146);
@@ -243,13 +269,13 @@ export class FarmMarket {
                 oval(g,x,cy,h*.47,h*.52,'#FFF694',185);
             }
             seedPacket(g,x,cy,crop,h);
-            if(me.level<c.level){
+            if(!cropOpen(me,crop)){
                 g.fillColor=paint('#645341',82);
                 g.roundRect(x-.337*h,cy-.44*h,.60*h,.80*h,8);g.fill();
                 lock(ui,x+19,cy+.36*h,c.level);
             }
             ui.area(id,x,y+h*.5,105,h+28,()=>{
-                if(me.level<c.level){ui.tip(c.name+'种子 · 种植 '+c.level+' 级解锁');return;}
+                if(!cropOpen(me,crop)){ui.tip(c.name+'种子 · 种植 '+c.level+' 级解锁');return;}
                 if(!picker){this.sheet={mode:'buy',crop,qty:1};return;}
                 if(this.sheet!==picker)return;
                 if(picker.slot>=0&&!me.seeds[crop])this.refill(picker.slot,crop);
@@ -258,11 +284,11 @@ export class FarmMarket {
         });
         edge(ui,y,w);
         products.forEach((c,k)=>{
-            const x=station[k],qty=me.seeds[k+row*3];
+            const x=station[k],qty=me.seeds[k+start];
             priceTag(ui,x,y,picker?101:70);
             if(picker){
-                const empty=!qty&&me.level>=c.level;
-                ui.word(c.name+(me.level<c.level?'':empty?' · 缺货':' ×'+qty),x,y,94,15,empty?'#AC451A':coffee);
+                const crop=start+k,empty=!qty&&cropOpen(me,crop);
+                ui.word(c.name+(!cropOpen(me,crop)?'':empty?' · 缺货':' ×'+qty),x,y,94,15,empty?'#AC451A':coffee);
             }else{
                 toolArt(g,'coin',x-17,y,23);ui.word(String(c.cost),x+11,y,35,20,coffee);
             }
@@ -312,7 +338,7 @@ export class FarmMarket {
     drawer(ui:FarmUI){
         const sheet=this.sheet;
         if(!sheet)return;
-        const h=sheet.mode==='pick'?335:sheet.mode==='buy'?216:187,y=-369+h/2;
+        const h=sheet.mode==='pick'?(this.pages>1?399:335):sheet.mode==='buy'?216:187,y=-369+h/2;
         ui.modal(y,h,()=>this.reset());
         ui.box(0,y-3,369,h,wood,23);ui.box(0,y,368,h,'#D87E36',23);
         ui.box(0,y+2,362,h-6,'#FFCC75',20);
@@ -330,6 +356,7 @@ export class FarmMarket {
             dot(ui.g,b.x,b.y,17,'#FFDF9F');
             b.path(wood,3,-6,-6,6,6);b.path(wood,3,-6,6,6,-6);
             ui.area('market-cancel',b.x,b.y,66,66,()=>this.reset());
+            this.turn(ui,-70,true);
             this.row(ui,0,-207,sheet);this.row(ui,1,-332,sheet);
         }else{
             ui.box(0,y,352,h-16,cream,17);
@@ -389,7 +416,7 @@ export class FarmMarket {
                 action={type:'buy',crop,qty,cost};
                 button='购买 '+qty+' 颗 · '+cost+' 金币';
             }
-            if(c.level>me.level)blocked='种植 '+c.level+' 级解锁';
+            if(!cropOpen(me,crop))blocked='种植 '+c.level+' 级解锁';
         }
         ui.word(name,35,y+10,248,20,coffee);
         ui.word(detail,35,y-16,249,15,'#80502D',false);

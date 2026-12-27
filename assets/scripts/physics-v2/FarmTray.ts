@@ -1,7 +1,9 @@
+import {GROWTH_RULES,HERD_REWARDS} from './FarmCatalog';
+import {cropIcon} from './FarmCrops';
 import {taskSign} from './FarmTasks';
 import {dot,lensArt} from './FarmArt';
 import {productArt} from './FarmAnimalArt';
-import {nextXp,LIVESTOCK,husbandry,areaLevel,areaCost,MAX_FIELDS} from './FarmCore';
+import {nextXp,CROPS,LIVESTOCK,husbandry,ranchOpen,areaLevel,areaCost,MAX_FIELDS} from './FarmCore';
 import {toolArt} from './FarmTools';
 import type {FarmUI} from './FarmUI';
 
@@ -68,15 +70,28 @@ export function levelsCard(ui:FarmUI,close:()=>void){
         if(!pasture){
             word('做成长任务、收菜和交单升级',0,y-11,296,16);
             word(n<MAX_FIELDS?'第 '+(n+1)+' 块田 · 种植 '+areaLevel(n)+' 级 · '+areaCost(n)+' 金币':'全部 '+n+' 块田已开垦',0,y-49,305,17,wood);
+        }else if(!ranchOpen(f)){
+            const gate=CROPS.findIndex(c=>c.id===GROWTH_RULES.ranchGate);
+            cropIcon(g,-110,y-25,gate,53);
+            word('收完'+CROPS[gate].name+'开放后山牧场',22,y-8,228,17,wood);
+            box(24,y-48,186,41,green,14);
+            word('去做种植任务  ›',24,y-48,165,16,cream);
+            ui.area('ranch-locked',24,y-48,202,51,ui.ranchLocked);
         }else{
-            word('收取蛋、奶或羊毛，畜牧经验 +1',0,y-6,298,16);
-            for(const i of [2,3]){
-                const a=LIVESTOCK[i],x=i===2?-74:74;
-                productArt(g,x-52,y-49,i,33);
-                const open=a.herd<=herd.level&&a.level<=f.level;
+            word('收取牧产 +'+HERD_REWARDS.collectXP+'   畜牧任务 +'+HERD_REWARDS.growthXP,0,y-6,298,16);
+            // Upcoming unlocks come first. Existing species remain recognizable
+            // after their requirements have been met.
+            const offered=LIVESTOCK.filter(a=>a.herd>1);
+            const locked=offered.filter(a=>a.herd>herd.level||a.level>f.level);
+            const eligible=offered.filter(a=>!locked.includes(a));
+            const choices=[...locked,...eligible.slice(-2)].slice(0,2);
+            choices.forEach((a,k)=>{
+                const x=(k-(choices.length-1)/2)*148;
+                productArt(g,x-52,y-49,a.slot,33);
+                const open=!locked.includes(a);
                 word(a.name+(open?' · 已解锁':''),x+16,y-(open?49:35),113,16,wood);
                 if(!open)word('种植 '+a.level+'  畜牧 '+a.herd,x+16,y-58,115,15,green);
-            }
+            });
         }
     }
     ui.button('返回',0,-204,195,close,'#287554',46,18,'','levels-close');

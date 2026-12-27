@@ -47,6 +47,7 @@ const sprout = () => ({ crop: 0, start: epoch, end: epoch + 30000, wet: false, f
 
 // Resolve stage coordinates with the actual Cocos camera. Inputs go through Chromium's touch dispatcher.
 async function exercise(browser, origin, width, height, saved, scenario, inset) {
+    if (process.env.FARM_CASES && !new RegExp(process.env.FARM_CASES).test(scenario.name)) return;
     const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true,
         deviceScaleFactor: 2, storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: key, value: saved }] }] } });
     try {
@@ -124,9 +125,24 @@ async function exercise(browser, origin, width, height, saved, scenario, inset) 
         }
         await drag([0, -324]);
         await page.waitForFunction(() => farm()?.scene.ready);
-        assert.deepEqual(await read(), JSON.parse(saved).data.self, 'Fixture did not load');
+        const initial = JSON.parse(saved).data.self;
+        const {tasks, yard, ...economic} = await read();
+        const {tasks: oldTasks, yard: oldYard, ...expected} = initial;
+        assert.deepEqual(economic,expected,'entry cannot spend or change the previous farm');
+        if(oldYard)assert.deepEqual(yard,oldYard);
+        assert.equal(tasks.version,2);
+        assert.equal(tasks.id,oldTasks?.id??1);
+        assert.equal(tasks.daily.length,3);
+        assert.equal(tasks.gems,oldTasks?.gems??0);
+        assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).data.self,key),await read());
         if (scenario.name.startsWith('ranch')) await page.waitForFunction(() => farm().ranch.scene.ready);
-        await scenario({ page, hold, release, drag, hit, button, go, field, camera, read });
+        const capture = async tag => {
+            if (!process.env.FARM_SHOTS) return;
+            fs.mkdirSync(process.env.FARM_SHOTS,{recursive:true});
+            await frames();
+            await page.screenshot({path:path.join(process.env.FARM_SHOTS,tag+'-'+width+'.png')});
+        };
+        await scenario({ page, hold, release, drag, hit, button, go, field, camera, read, capture });
         assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).data.self, key), await read());
         assert.deepEqual(errors, []);
         console.log('PASS', width + '×' + height, scenario.name);
@@ -312,7 +328,7 @@ async function noTray({ page, drag, hit, read, go, button, hold, release, field 
     // The two right-hand points now belong to the bridge and are covered in crossBridge.
     for (const x of [-132, -44, 44, 132]) {
         await drag([x, -242]);
-        if (await page.evaluate(() => farm().trail.walking)) {
+        if (await page.evaluate(() => farm().trail.walking || farm().page === 'ranch')) {
             await page.waitForFunction(() => farm().page === 'ranch');
             await hit('tab0');
         }
@@ -742,6 +758,9 @@ async function riverNoSeeds({ page, hit, read, go }) {
     await hit('meals-grow');
     assert.deepEqual(await page.evaluate(() => [farm().follow, farm().seed]), ['plant', 0]);
     assert.ok(await page.evaluate(() => !farm().buttons.some(b => b.id === 'batch-sow')));
+    // This zero-seed save can roll a free field visit. Opening land only advances that counter.
+    const visit=before.tasks.daily.find(d=>d.kind==='viewField');
+    if(visit) visit.count=1;
     assert.deepEqual(await read(), before, 'showing a missing crop is free');
     await go(0);
     await hit('market-cancel');
@@ -863,11 +882,10 @@ async function ranchLocked({ page, hit, read }) {
     const before = await read();
     await hit('tab1');
     await hit('market-animals');
-    await hit('market-animal-1');
-    assert.equal(await page.evaluate(() => farm().dialog), 'levels');
+    await page.waitForFunction(()=>farm().buttons.some(b=>b.id==='ranch-locked'));
+    assert.equal(await page.evaluate(()=>farm().buttons.some(b=>b.id==='market-animal-1')),false);
     assert.equal(await page.evaluate(() => farm().buttons.some(b => b.id === 'ranch-confirm')), false,
         'locked cow is not purchasable even with enough coins');
-    await hit('levels-close');
     await hit('market-seeds');
     await hit('market-crop-0');
     await hit('market-cancel');
@@ -876,9 +894,12 @@ async function ranchLocked({ page, hit, read }) {
 
 async function ranchReserved({ page, hit, go, read, drag }) {
     await enterPasture(page, drag);
+    const first = await read();
     await hit('ranch-pen-0');
+    await hit('ranch-cancel');
+    assert.deepEqual(await read(),first);
     await page.evaluate(() => advance(400));
-    await hit('market-animal-0');
+    await hit('ranch-pen-0');
     await hit('ranch-confirm');
     const adopted = await read();
     assert.equal(adopted.coins, 64);
@@ -1206,7 +1227,7 @@ async function taskCycle({ page, read, go, hit, drag, button, hold, release }) {
     assert.equal((await read()).tasks.count,3);
     await twice('task-growth'); await twice('task-daily-1');
     const done = await read();
-    assert.deepEqual([done.tasks.id,done.tasks.claimed,done.tasks.gems,done.level],[3,7,4,2]);
+    assert.deepEqual([done.tasks.id,done.tasks.daily.every(t=>t.claimed),done.tasks.gems,done.level],[3,true,4,2]);
     assert.equal(done.coins,before.coins+12+15+10);
     await hit('tasks-back'); await go(6); await twice('expand-6');
     const expanded=await read();
@@ -1231,8 +1252,144 @@ async function taskCycle({ page, read, go, hit, drag, button, hold, release }) {
     await page.evaluate(() => advance(86400000));
     await release();
     assert.equal((await read()).tasks.gems,0,'old date button cannot claim a new day');
-    await next();await hit('task-daily-0');
-    assert.equal((await read()).tasks.gems,1);
+    await page.waitForFunction(()=>farm().me.tasks.day===Math.floor((Date.now()+28800000)/86400000));
+    const credit=(await read()).tasks.daily.findIndex(d=>d.kind==='login');
+    if(credit>=0){
+        await next();await hit('task-daily-'+credit);
+        assert.equal((await read()).tasks.gems,1);
+    }
+}
+
+async function strawberry({ page, read, hit, button, go, drag, capture }) {
+    const start=await read(), later=()=>page.evaluate(()=>advance(490));
+    await capture('01-before');
+    await drag([144,-255]);
+    await page.waitForFunction(()=>farm().buttons.some(b=>b.id==='ranch-locked'));
+    await capture('02-locked');
+    assert.equal(await page.evaluate(()=>farm().buttons.some(b=>b.id.startsWith('ranch-pen'))),false);
+    await hit('ranch-locked');
+    assert.deepEqual(await read(),start);
+    assert.equal(await page.evaluate(()=>farm().slot),0);
+    await go(0);
+    const open=await read();
+    assert.ok(open.tasks.open && open.tasks.id===8 && open.tasks.count===3);
+    assert.equal(open.ranch,undefined);
+    assert.equal(open.stock[3]-start.stock[3],4);
+    assert.equal(open.tasks.daily[1].count-start.tasks.daily[1].count,1,'one bed, not four fruits');
+    assert.equal(await page.evaluate(()=>farm().page),'land');
+    await page.waitForTimeout(980);
+    await capture('03-open');
+    // The task must still lead to the chicken after browsing the duck/sheep page.
+    await hit('tab1');await hit('market-animals');await hit('market-zone-1');
+    await button('market-animal-2');await hit('tab0');
+    await hit('sign-tasks');
+    await button('task-tab-herd');
+    assert.ok(await page.evaluate(()=>farm().labels.some(l=>l.node.active&&l.string==='收1块田')));
+    await capture('04-strawberry');
+    await hit('task-tab-herd');
+    await capture('05-guide');
+    await hit('task-adopt');
+    await button('ranch-first');
+    assert.equal(await page.evaluate(()=>farm().ranch.marketFirst),0);
+    await hit('ranch-action-0');await button('ranch-confirm');await hit('ranch-cancel');await later();
+    assert.deepEqual(await read(),open);
+    await capture('06-first');
+    await hit('ranch-first');
+    await capture('07-confirm');
+    assert.deepEqual(await read(),open);
+    await hit('ranch-confirm');
+    const paid=await read();
+    assert.equal(paid.coins,open.coins-18);
+    assert.deepEqual(paid.tasks.daily,open.tasks.daily);
+    await hit('sign-tasks');
+    await capture('08-need-feed');
+    await hit('task-herd');
+    assert.deepEqual(await read(),paid);
+    assert.deepEqual(await page.evaluate(()=>[farm().page,farm().slot]),['land',1]);
+    assert.ok(await page.evaluate(()=>farm().labels.some(l=>l.node.active&&l.string==='回任务')));
+    await capture('09-find-feed');
+    await go(1);await later();
+    await hit('sign-tasks');
+    await hit('task-herd');
+    const before=await read();
+    await hit('ranch-action-0');
+    await capture('10-feed');
+    assert.deepEqual(await read(),before);
+    await hit('ranch-confirm');
+    const fed=await read();
+    assert.equal(fed.stock[0],before.stock[0]-1);
+    assert.equal(fed.tasks.herd.hen.feedAnimal.count,1);
+    await hit('sign-tasks');
+    await capture('11-first-reward');
+    const at=await button('task-herd');await drag(at);await drag(at);
+    assert.equal((await read()).tasks.bonusXp,1);
+    await later();await hit('task-herd');
+    assert.equal(await page.evaluate(()=>farm().page),'ranch');
+    await capture('12-wait');
+    for(let i=1;i<=2;i++){
+        await page.evaluate(()=>advance(61000));
+        await page.waitForFunction(()=>farm().labels.some(l=>l.node.active&&l.string==='收鸡蛋'));
+        await capture('13-egg-'+i);
+        const spot=await button('ranch-action-0');await drag(spot);await drag(spot);
+        const collected=await read();
+        assert.equal(collected.ranch.collected,i);
+        assert.equal(collected.ranch.pens[0].stock,i);
+        if(i===1){
+            await hit('sign-tasks');await hit('task-herd');
+            const won=await read();
+            assert.equal(won.tasks.bonusXp,2);
+            assert.equal(won.coins,before.coins+10);
+            assert.equal(won.ranch.revision,collected.ranch.revision);
+            await hit('tasks-back');await later();
+            await hit('ranch-action-0');await hit('ranch-confirm');
+        }
+    }
+    assert.match(await page.evaluate(()=>farm().notice),/畜牧升到 2 级/);
+    await capture('14-level');
+    await hit('sign-tasks');await hit('task-tab-plant');await hit('task-growth');
+    assert.equal((await read()).tasks.id,9);
+}
+async function milkDaily({page,read,hit,button,drag,capture}){
+    const before=await read();
+    const goal=before.tasks.daily.findIndex(d=>d.animal===1);
+    assert.equal(before.tasks.daily[goal].kind,'collectAnimal');
+    await hit('sign-tasks');await capture('15-milk-list');
+    await hit('task-daily-'+goal);
+    await page.waitForFunction(()=>farm().buttons.some(b=>b.id==='ranch-action-1'));
+    assert.deepEqual(await read(),before);
+    assert.ok(await page.evaluate(()=>farm().labels.some(l=>l.node.active&&l.string==='回任务')));
+    await capture('16-cow');
+    await hit('ranch-action-1');await hit('sign-tasks');
+    await capture('17-milk');
+    const at=await button('task-daily-'+goal);
+    await drag(at);await drag(at);
+    const paid=await read();
+    assert.equal(paid.tasks.gems,before.tasks.daily[goal].gems);
+    assert.equal(paid.tasks.bonusXp,1);
+    assert.equal(paid.ranch.collected,1);
+    assert.equal(paid.ranch.pens[1].stock,1);
+    // Entering from the planting board preserves that tab, even after visiting the cow.
+    await hit('task-tab-herd');
+    await hit('task-herd');
+    assert.equal((await read()).tasks.bonusXp,2);
+    assert.equal((await read()).ranch.revision,paid.ranch.revision);
+    await capture('18-both');
+}
+async function lastMinute({page,read,hit,capture}){
+    await page.evaluate(()=>advance(4*3600000+86400000-45000));
+    await page.waitForFunction(()=>farm().me.tasks.daily.some(d=>d.kind==='viewStorage'));
+    await hit('sign-tasks');
+    await capture('19-midnight');
+    const tasks=(await read()).tasks.daily;
+    for(const [i,t] of tasks.entries()){
+        if(t.kind!=='login'){
+            await hit('task-daily-'+i);
+            if(t.kind==='viewStorage')await hit('tab0');
+            await hit('sign-tasks');
+        }
+        await page.evaluate(()=>advance(410));await hit('task-daily-'+i);
+    }
+    assert.equal((await read()).tasks.gems,5);
 }
 
 async function main() {
@@ -1246,10 +1403,22 @@ async function main() {
     let browser;
     try {
         browser = await chromium.launch({ executablePath: process.env.V2_CHROME, headless: true, args: ['--mute-audio'] });
+        const day = Math.floor((epoch+28800000)/86400000);
+        const legacy = {yard:{day, pick:-1, rank:0, done:false, made:0, owned:[0,0,0],styles:[0,0,0]},
+            tasks:{version:1,id:1,count:0,day,gems:0,claimed:0,done:1}};
+        const unlocked = {...legacy,level:3,picked:12,tasks:{...legacy.tasks,id:8,count:3}};
+        const fruit={...sprout(),crop:3,start:epoch-901000,end:epoch-1000};
+        const turn={...unlocked,level:4,picked:11,stock:[3,0,0,0,0,0],tasks:{...unlocked.tasks,count:2},
+            plots:[fruit,{...sprout(),start:epoch-31000,end:epoch-1000},null,null,null,null]};
+        await exercise(browser,origin,390,844,save(6,turn),strawberry);
+        await exercise(browser,origin,320,568,save(6,turn),strawberry);
+        await exercise(browser,origin,430,932,save(6,{ranch:{version:1,at:epoch,revision:2,
+            pens:[{owned:false,readyAt:0,stock:0},{owned:true,readyAt:epoch-1000,stock:0}]}}),milkDaily);
+        await exercise(browser,origin,390,844,save(6,{}),lastMinute);
         const picnic = { level: 7, picnic: 3, orders: 2, ticket: { id: 2, i: 2, qty: 5, price: 75 } };
         const item = (crop, ms) => ({ ...sprout(), crop, start: epoch - 70000, end: epoch + ms });
-        await exercise(browser, origin, 320, 568, save(6,{level:1,coins:40,bags:0}), taskCycle);
-        await exercise(browser, origin, 390, 844, save(6, {level: 6, plots: [
+        await exercise(browser, origin, 320, 568, save(6,{...legacy,level:1,coins:40,bags:0}), taskCycle);
+        await exercise(browser, origin, 390, 844, save(6, {...legacy,level: 6, plots: [
             item(5,14330000), {...sprout(),start:epoch-20000,end:epoch+10000},item(5,14330000),null,null,null
         ]}), stableCare);
         await exercise(browser, origin, 390, 844, save(9,picnic), yardAmbience);
@@ -1263,15 +1432,15 @@ async function main() {
                 pens: [{...pens[1], stock: 1}, {...pens[1], owned: false}]} }), ranchConflict);
         await exercise(browser, origin, 320, 568, save(16, { level: 20, coins: 7425,
             plots: [item(0, 100000), ...Array(15).fill(null)] }), expandEstate);
-        await exercise(browser, origin, 320, 568, save(6, {}), crossBridge);
-        await exercise(browser, origin, 430, 932, save(16, { ...picnic, level: 11 }), crossBridge);
+        await exercise(browser, origin, 320, 568, save(6, unlocked), crossBridge);
+        await exercise(browser, origin, 430, 932, save(16, { ...unlocked,level:11 }), crossBridge);
         await exercise(browser, origin, 320, 568, save(9, { ...picnic, stock: [2, 0, 0, 0, 0, 0], bags: 0 }), inventoryClarity);
         await exercise(browser, origin, 390, 844, save(9, { ...picnic, stock: [2, 0, 7, 0, 0, 0] }), inventoryClarity);
-        await exercise(browser, origin, 320, 568, save(6, {}), ranchPriceHit);
+        await exercise(browser, origin, 320, 568, save(6, unlocked), ranchPriceHit);
         await exercise(browser, origin, 320, 568, save(6, { level: 1 }), ranchLocked);
-        await exercise(browser, origin, 430, 932, save(6, { coins: 82, stock: [3, 0, 0, 0, 0, 0],
+        await exercise(browser, origin, 430, 932, save(6, { ...unlocked, coins: 82, stock: [3, 0, 0, 0, 0, 0],
             plots: [...Array(5).fill(null), item(0, -1000)] }), ranchReserved);
-        await exercise(browser, origin, 390, 844, save(9, { stock: [4, 0, 1, 0, 0, 0] }), ranchTrade);
+        await exercise(browser, origin, 390, 844, save(9, { ...unlocked, stock: [4, 0, 1, 0, 0, 0] }), ranchTrade);
         await exercise(browser, origin, 320, 568, save(9, { ...picnic,
             plots: [item(3, 60000), item(0, -1000), ...Array(7).fill(null)] }), riverChoice);
         await exercise(browser, origin, 390, 844, save(9, { ...picnic,

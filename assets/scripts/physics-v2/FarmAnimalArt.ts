@@ -1,3 +1,4 @@
+import {LIVESTOCK} from './FarmCore';
 import type {Graphics} from 'cc';
 import {paint,fillBox} from '../render/UIPrimitives';
 import {oval} from './FarmArt';
@@ -23,7 +24,8 @@ function brush(g:Graphics,x:number,y:number,s:number){
     };
 }
 
-export function productArt(g:Graphics,x:number,y:number,i:number,size:number){
+export function productArt(g:Graphics,x:number,y:number,animal:number,size:number){
+    const i=LIVESTOCK[animal].art;
     const {o,box,shape}=brush(g,x,y,size/100);
     o('#523015',3,-39,32,7,66);
     if(i===3){

@@ -1,7 +1,8 @@
+import {ORIGINAL_CROPS} from './FarmCatalog';
 import kit from '../../vendor/wechat-minigame-kit/src/store.js';
 import type {StoragePort,SaveStore} from '../../vendor/wechat-minigame-kit/src/store.js';
 import {act,type Action,makeFarm,cropAt,type Farm,CROPS,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
-    INITIAL_FIELDS,MAX_FIELDS,areaLevel,validRanch,validTasks} from './FarmCore';
+    INITIAL_FIELDS,MAX_FIELDS,areaLevel,validRanch,validTasks,enterTasks,taskDate} from './FarmCore';
 
 export const LOCALS=['奶兔','奶狗','奶蛙'];
 interface Visit {who:number;kind:'water'|'steal';crop:number;at:number}
@@ -56,8 +57,9 @@ function teaAction(v:Village,a:Action & {round?:number},now:number,target:number
 export function validFarm(x:unknown):x is Farm{
     const f=x as Farm;
     return !!f&&[f.level,f.xp,f.coins,f.dogUntil,f.bags,f.orders,f.picked,f.visits].every(natural)&&f.level>0&&
-        Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&validTasks(f)&&
-        [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length===CROPS.length&&ar.every(natural))&&
+        (f.seedId===undefined||natural(f.seedId))&&Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&validTasks(f)&&
+        [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length>=ORIGINAL_CROPS.length&&ar.length<=CROPS.length&&ar.every(natural))&&
+        f.seeds.length===f.stock.length&&
         Array.isArray(f.plots)&&f.plots.length>=INITIAL_FIELDS&&f.plots.length<=MAX_FIELDS&&
         // Leave historical plot eligibility intact. Only the new ring requires level 12 to 20.
         (f.plots.length<=16||f.level>=areaLevel(f.plots.length-1))&&f.plots.every(p=>p===null||(
@@ -71,7 +73,7 @@ export function validFarm(x:unknown):x is Farm{
 // growth timers and their care history until a full window after the first ripe visit.
 const WINDOW=600000;
 function neighborPlant(f:Farm,index:number,j:number,t:number){
-    const i=(index+j)%CROPS.length;
+    const i=(index+j)%ORIGINAL_CROPS.length;
     const p=cropAt(f,i,j<2?Math.max(0,t-CROPS[i].time*1000):t,j);
     if(j<2){p.end=t;p.trouble='';p.visibleAt=t;}
     return p;
@@ -112,6 +114,10 @@ export class FarmBook {
                 const v=raw as Village;
                 if(!v||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
                     v.homes.length!==LOCALS.length||!v.homes.every(validFarm)||!validTea(v))throw Error('本地农场存档异常');
+                // This is the store's validated copy. Never overwrite damaged or newer saves.
+                for(const farm of [v.self,...v.homes])while(farm.stock.length<CROPS.length){
+                    farm.seeds.push(0);farm.stock.push(0);
+                }
                 return v;
             }});
         this.data=this.store.load().snapshot?.data??initial();
@@ -146,7 +152,10 @@ export class FarmBook {
         if(!Number.isInteger(target)||target< -1||target>=LOCALS.length)return '没有这位邻居';
         if(!natural(now))return '农场时钟异常';
         return this.update(v=>{
-            if(a.type==='gift'||a.type==='tea')return teaAction(v,a,now,target);
+            if(a.type==='gift'||a.type==='tea'){
+                enterTasks(v.self,now);
+                return teaAction(v,a,now,target);
+            }
             const msg=act(v.self,a,now,v.homes[target],'我');
             if(target>=0)tendHomes(v,now,target,true);
             if(target>=0&&['water','weed','bug'].includes(a.type)){
@@ -161,8 +170,9 @@ export class FarmBook {
         });
     }
     refresh(now:number,viewing=-1){
-        const y=this.data.self.yard;
-        if(this.issue||!natural(now)||now-this.data.visit<120000&&(!y||dayOf(now)<=y.day)&&!tendHomes(this.data,now,viewing,false))return;
+        const self=this.data.self,y=self.yard,t=self.tasks;
+        const refreshTasks=dayOf(now)>=taskDate(self)&&(t?.version!==2||dayOf(now)>t.day);
+        if(this.issue||!natural(now)||!refreshTasks&&now-this.data.visit<120000&&(!y||dayOf(now)<=y.day)&&!tendHomes(this.data,now,viewing,false))return;
         this.update(v=>{
             advanceYard(v.self,now);
             if(now-v.visit>=120000){
@@ -179,6 +189,7 @@ export class FarmBook {
                 }
             }
             tendHomes(v,now,viewing,true);
+            enterTasks(v.self,now);
             if(now-v.season>=WINDOW)v.season=now;
             return '';
         });

@@ -1,3 +1,5 @@
+import {CROPS,GROWTH_RULES} from './FarmCatalog';
+import {cropIcon} from './FarmCrops';
 import {Graphics,Node} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
@@ -12,7 +14,7 @@ const route=[[29,-211],[59,-217],[87,-235],[109,-269],[135,-293],[173,-306]] as 
 const mix=(a:number,b:number,t:number)=>a+(b-a)*t;
 const ease=(t:number)=>t*t*(3-2*t);
 
-function signboard(parent:Node){
+function signboard(parent:Node,locked:boolean){
     const board=uiNode(parent,'RanchSign'),g=board.addComponent(Graphics);
     const plank=(inset:number,y:number,color:string)=>{
         const h=15-inset,x=-36+inset;
@@ -25,7 +27,12 @@ function signboard(parent:Node){
     };
     plank(0,-2,'#713718');plank(0,1,'#90491E');plank(1.7,1,'#E69A49');
     plank(3.7,2,'#FFF0BB');
-    productArt(g,-21,2,0,21);
+    if(locked){
+        cropIcon(g,-21,2,CROPS.findIndex(c=>c.id===GROWTH_RULES.ranchGate),22);
+        dot(g,24,14,10,'#723915');dot(g,24,15,9,'#FFF3C0');
+        dot(g,24,17,4.7,'#8E4A21');dot(g,24,17,2.6,'#FFF3C0');
+        fillBox(g,24,13,12,8,2,'#B35E21');dot(g,24,13,1.5,'#FFF6D5');
+    }else productArt(g,-21,2,0,21);
     dot(g,24,1,2.2,'#A55726');dot(g,23.6,1.7,1,'#FFCE65');
     const l=title(board,'Destination','牧场',36,15,'#633715');
     l.isBold=true;l.node.setPosition(4,2);
@@ -37,6 +44,11 @@ export class FarmTrail {
     private readonly post:Node;
     private readonly alert:Node;
     private readonly board:Node;
+    private readonly gate:Node;
+    private readonly unlocked:Node;
+    private flip=-1;
+    private locked=true;
+    private pressed=false;
     private readonly walker:Node;
     private readonly feet:Node;
     private readonly body:Node;
@@ -60,7 +72,9 @@ export class FarmTrail {
             grass.moveTo(-5,-1);grass.quadraticCurveTo(-6,h*.7,x,h);
             grass.quadraticCurveTo(x,h*.4,-5,-1);grass.fill();
         }
-        this.board=signboard(this.sign);
+        this.board=uiNode(this.sign,'RanchBoard');
+        this.gate=signboard(this.board,true);
+        this.unlocked=signboard(this.board,false);
         this.alert=uiNode(this.board,'Ready');
         const badge=this.alert.addComponent(Graphics);
         dot(badge,0,0,10,'#80401A');dot(badge,0,1,9,'#FFDE61');
@@ -73,8 +87,13 @@ export class FarmTrail {
         theme.mountPortrait(this.body,8,29,false,false);
         this.walker.active=this.sign.active=false;
     }
-    show(enabled:boolean,ready=false){
-        this.alert.active=ready;
+    show(enabled:boolean,ready=false,open=false){
+        if(enabled){
+            this.locked=!open;
+            if(!open)this.flip=-1;
+            this.paintFlip();
+        }
+        this.alert.active=ready&&open;
         this.sign.active=enabled&&!this.walking;
         // At 1.2× the bottom tabs cover the foot of the sign. Raise its face
         // and keep both the label and its hit area on the same world node.
@@ -93,9 +112,26 @@ export class FarmTrail {
         // before the first stepping stone towards the lantern.
         return route.some(([a,b])=>Math.hypot(x-a,y-b)<=24);
     }
+    // A reward claimed from the task page can also complete the harvest.
+    // Keep the reveal pending until the actual sign is visible in the field.
+    unlock(){this.flip=0;}
+    animate(dt:number){
+        if(this.flip<0||!this.sign.activeInHierarchy||this.walking)return;
+        if(this.flip===0)this.scene.life.greet('frog');
+        this.flip+=Math.min(.06,dt)/.86;
+        if(this.flip>=1)this.flip=-1;
+        this.paintFlip();
+    }
+    private paintFlip(){
+        const t=this.flip,k=this.pressed ? .93 : 1;
+        this.gate.active=this.locked||t>=0&&t<.5;
+        this.unlocked.active=!this.gate.active;
+        this.board.setScale(k*(t<0?1:Math.max(.06,Math.abs(Math.cos(Math.PI*t)))),
+            k*(t<0?1:1+.18*Math.sin(Math.PI*t)),1);
+    }
     press(pressed:boolean){
-        const k=pressed ? .93 : 1;
-        this.board.setScale(k,k,1);
+        this.pressed=pressed;
+        this.paintFlip();
     }
     start(){
         if(this.walking)return;

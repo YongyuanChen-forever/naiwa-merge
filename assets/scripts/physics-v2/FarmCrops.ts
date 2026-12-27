@@ -189,8 +189,8 @@ function watermelon(b:Brush,icon:boolean){
 }
 
 const mature=[carrot,tomato,corn,strawberry,pumpkin,watermelon];
-export function cropIcon(g:Graphics,x:number,y:number,i:number,size:number):void {
-    const s=size/(i===0||i===4?34:i===2?33:32);
+export function cropIcon(g:Graphics,x:number,y:number,crop:number,size:number):void {
+    const i=CROPS[crop].art,s=size/(i===0||i===4?34:i===2?33:32);
     mature[i](new Brush(g,x,y-(i>=4?14:16)*s,s),true);
 }
 
@@ -239,7 +239,7 @@ const compactRows=[[-14,3,.83,-.09],[14,4,.86,.09],[0,-10,.99,-.05]] as const;
 // Keep the fruit legible at 5×5 and leave room at the front for care markers.
 const pairedRows=[[-6.5,1,.76,.045],[6,-2,.82,-.065]] as const;
 export function cropCluster(g:Graphics|CropProbe,x:number,y:number,p:Plant,now:number,side:FieldGrid['side']):void {
-    const ripe=now>=p.end;
+    const ripe=now>=p.end,art=CROPS[p.crop].art;
     const progress=Math.max(0,(now-p.start)/Math.max(1,p.end-p.start));
     const young=progress<.27;
     const growth=ripe?1:young?.72+progress:.79+progress*.21;
@@ -249,11 +249,11 @@ export function cropCluster(g:Graphics|CropProbe,x:number,y:number,p:Plant,now:n
         const radius=ripe?14:young?9:12;
         b.oval('#502316',1.5,-.5,radius,4,86);
         b.oval('#4B1B11',.5,0,radius*.64,2.2,120);
-        if(!ripe)growing(b,p.crop,young);
+        if(!ripe)growing(b,art,young);
         else {
-            mature[p.crop](b,false);
-            if(p.crop===1||p.crop>=3)runner(b,lean>0?1:-1);
-            if(p.crop===1||p.crop===5)runner(b,lean>0?-1:1);
+            mature[art](b,false);
+            if(art===1||art>=3)runner(b,lean>0?1:-1);
+            if(art===1||art===5)runner(b,lean>0?-1:1);
         }
     }
 }

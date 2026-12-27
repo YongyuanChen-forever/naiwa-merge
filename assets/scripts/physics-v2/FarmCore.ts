@@ -1,23 +1,16 @@
+import {PICNIC,dayOf,issue,order,sharedPicnic,mealSources,dailyMenu,reservedMeal,reservedStock,emptyPen,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
+export {PICNIC,dayOf,order,sharedPicnic,dailyMenu,reservedStock,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
 // Shared, server-clocked rules. Callers commit a snapshot only after the entire action succeeds.
 export const INITIAL_FIELDS=6,MAX_FIELDS=25;
 export const MAX_SEED_BUY=99,BAG_COST=1,DOG_COST=30,DOG_DURATION=3600000;
-const LEVEL_BONUS=10;
-export const CROPS=[
-    {name:'萝卜',time:30,cost:3,sell:2,xp:4,level:1,color:'#FF813D'},
-    {name:'番茄',time:90,cost:6,sell:4,xp:7,level:1,color:'#F75837'},
-    {name:'玉米',time:300,cost:11,sell:7,xp:10,level:2,color:'#FFD250'},
-    {name:'草莓',time:900,cost:19,sell:12,xp:16,level:3,color:'#EF4160'},
-    {name:'南瓜',time:3600,cost:32,sell:20,xp:28,level:4,color:'#FA942A'},
-    {name:'西瓜',time:14400,cost:48,sell:32,xp:48,level:5,color:'#86CB62'},
-];
-export const LIVESTOCK=[
-    {name:'母鸡',product:'鸡蛋',level:1,herd:1,cost:18,feed:0,time:60,sell:7},
-    {name:'奶牛',product:'牛奶',level:2,herd:1,cost:65,feed:2,time:180,sell:18},
-    {name:'白鸭',product:'鸭蛋',level:2,herd:2,cost:95,feed:1,time:120,sell:12},
-    {name:'绵羊',product:'羊毛',level:3,herd:3,cost:160,feed:3,time:300,sell:32},
-] as const;
+import {CROPS,LIVESTOCK,ORIGINAL_PENS,PLANT_REWARDS} from './FarmCatalog';
+import {claimTask,enterTasks,husbandry,taskDate,taskStep,type TaskProgress,validTasks} from './FarmGrowth';
+export {CROPS,LIVESTOCK,HERD_REWARDS,PLANT_REWARDS} from './FarmCatalog';
+export {availableUnlocks,diamonds,enterTasks,farmTasks,husbandry,taskDate,validTasks,type FarmTask} from './FarmGrowth';
+
+const LEVEL_BONUS=PLANT_REWARDS.coins;
 const STARTER_PENS=2;
-interface Pen {owned:boolean;readyAt:number;stock:number}
+export interface Pen {owned:boolean;readyAt:number;stock:number}
 interface Ranch {version:1|2;revision:number;at:number;pens:Pen[];collected?:number}
 export interface Plant {
     crop:number; start:number; end:number; wet:boolean; fed:boolean; trouble:'weed'|'bug'|'';
@@ -27,15 +20,6 @@ export interface Plant {
 export interface Ticket {id:number;i:number;qty:number;price:number}
 export interface PicnicTask {needs:readonly {i:number;qty:number}[];price:number;xp:number}
 export interface Meal extends PicnicTask {name:string;id:number;products?:readonly {i:number;qty:number}[]}
-export interface FarmTask {
-    id:number;kind:'plant'|'harvest'|'water'|'login';crop:number;count:number;goal:number;
-    coins:number;xp:number;gems:number;claimed:boolean;level:number;
-}
-interface TaskProgress {
-    version:1;id:number;count:number;gems:number;
-    gathered?:number; // Matching harvests made before the planting reward was collected.
-    day:number;done:number;claimed:number; // Daily bit positions are the stable IDs below.
-}
 interface Yard {
     day:number;pick:number;rank:number;done:boolean;
     sources?:number; // Egg/milk availability when the order was accepted. Older orders had two choices.
@@ -43,23 +27,13 @@ interface Yard {
 }
 export const STYLE_COSTS:number[][]=[[0,28,56],[0,38,76],[0,48,96]];
 const DECOR=['桌布','花架','路灯'];
-const DISHES=['萝卜脆片','番茄小串','玉米烙','草莓冷杯','南瓜浓汤','西瓜冰沙'];
-const SPECIALS=[
-    {id:6,name:'番茄炒蛋',crop:1,products:[0],xp:12},
-    {id:7,name:'玉米牛奶羹',crop:2,products:[1],xp:14},
-    {id:8,name:'奶香蒸蛋',crop:null,products:[0,1],xp:16},
-];
-export const PICNIC:readonly PicnicTask[]=[
-    {needs:[{i:0,qty:3}],price:17,xp:6},
-    {needs:[{i:1,qty:4}],price:37,xp:6},
-    {needs:[{i:0,qty:3},{i:2,qty:3}],price:59,xp:12},
-];
 export interface Farm {
     level:number; xp:number; coins:number; seeds:number[]; stock:number[]; plots:(Plant|null)[];
     dogUntil:number; bags:number; day:number; orders:number; log:string[]; picked:number; visits:number;
     ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
     yard?:Yard; // Added on a successful write, never by reading an older save.
     ranch?:Ranch; // The first adoption creates the ranch in the same transaction as payment.
+    seedId?:number;
     tasks?:TaskProgress; // Older saves start with no credit from previous harvests or log text.
 }
 export interface Action {
@@ -69,109 +43,18 @@ export interface Action {
     quote?:string; // State when the player was shown the transaction.
 }
 export function makeFarm(now:number):Farm {
-    return {level:1,xp:0,coins:40,seeds:[6,3,0,0,0,0],stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
+    return {level:1,xp:0,coins:40,seedId:now>>>0,seeds:CROPS.map(c=>c.starter),stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
         dogUntil:0,bags:2,day:-1,orders:0,log:[],picked:0,visits:0,ticket:issue(0,1),picnic:0};
 }
 export function cropAt(f:Farm,i:number,now:number,slot:number):Plant {
     return {crop:i,start:now,end:now+CROPS[i].time*1000,wet:false,fed:false,cared:false,taken:[],
         trouble:(slot+f.picked+i)%3===1?'bug':(slot+f.picked+i)%3===2?'weed':''};
 }
-export const dayOf=(ms:number)=>Math.floor((ms+28800000)/86400000);
-export const nextXp=(level:number)=>level*18;
-export function husbandry(f:Farm){
-    // Costs 3, 5, 7, ... so level n starts at n² - 1 successful collections.
-    const total=f.ranch?.collected??0,level=Math.floor(Math.sqrt(total+1));
-    return {level,xp:total-(level*level-1),need:2*level+1};
-}
+export const nextXp=(level:number)=>level*PLANT_REWARDS.stepXp;
 export const areaLevel=(n:number)=>n-4;
 export const areaCost=(n:number)=>(n-5)*55;
 export const feedAdvance=(p:Plant,now:number)=>p.fed?0:Math.max(0,Math.min(p.end-now,CROPS[p.crop].time*500));
 export const yieldOf=(p:Plant)=>4+Number(p.wet)+Number(p.cared)-Number(!!p.trouble)-p.taken.length;
-const DAILY_TASKS=[
-    {kind:'login',gems:1},{kind:'harvest',gems:2},{kind:'water',gems:2}
-] as const;
-// Finish a planting and a harvest for each crop. The first tour alone earns enough
-// XP to unlock each next crop. Later tours keep distinct claim IDs and fit six beds.
-function growthTask(id:number,count:number):FarmTask{
-    const pair=Math.floor((id-1)/2),crop=pair%CROPS.length,harvest=id%2===0;
-    const goal=Math.min(INITIAL_FIELDS,3+Math.floor(pair/CROPS.length));
-    return {id,kind:harvest?'harvest':'plant',crop,count,goal,level:CROPS[crop].level,claimed:false,
-        coins:goal*(4+crop*3+Number(harvest)),xp:6+2*crop+2*Number(harvest),gems:0};
-}
-export function validTasks(f:Farm):boolean{
-    const t=f.tasks;
-    if(t===undefined)return true;
-    if(!t||t.version!==1||!Number.isSafeInteger(t.id)||t.id<1||!Number.isSafeInteger(t.id+1)||
-        !Number.isInteger(t.count)||t.count<0||!Number.isInteger(t.day)||t.day<0||t.day>(f.yard?.day??-1)||
-        !Number.isInteger(t.done)||t.done<1||t.done>7||!(t.done&1)||
-        !Number.isInteger(t.claimed)||t.claimed<0||t.claimed>7||(t.claimed&t.done)!==t.claimed||
-        !Number.isSafeInteger(t.gems)||t.gems<0)return false;
-    const task=growthTask(t.id,t.count);
-    const earned=DAILY_TASKS.reduce((n,d,i)=>n+((t.claimed&(1<<i))?d.gems:0),0);
-    const gathered=t.gathered===undefined?0:t.gathered;
-    if(!Number.isInteger(gathered)||gathered<0||gathered>(task.kind==='plant'?t.count:0))return false;
-    const pairs=Math.floor((t.id-1)/2);
-    const past=3*pairs+Math.max(0,pairs-6)+Math.max(0,pairs-12)+Math.max(0,pairs-18);
-    return task.level<=f.level&&t.count<=task.goal&&t.gems<=5*t.day+earned&&
-        (!(t.done&2)||f.picked>0)&&f.picked>=past+(task.kind==='harvest'?t.count:gathered);
-}
-export function diamonds(f:Farm):number{return f.tasks?.gems??0;}
-function taskDate(f:Farm){return Math.max(f.day,f.yard?.day??-1,f.tasks?.day??-1);}
-// Never issue a replacement task or lose a receipt on a read or a clock rollback.
-function progressFor(f:Farm,day:number):TaskProgress{
-    const t=f.tasks;
-    if(t&&t.day===day)return t;
-    return {version:1,id:t?.id??1,count:t?.count??0,gathered:t?.gathered??0,gems:diamonds(f),day,done:1,claimed:0};
-}
-export function farmTasks(f:Farm,now:number):{day:number;blocked:boolean;main:FarmTask|null;daily:FarmTask[]}{
-    const day=dayOf(now),last=taskDate(f),blocked=!Number.isSafeInteger(now)||now<0||day<last;
-    const t=progressFor(f,Math.max(day,last));
-    const daily=DAILY_TASKS.map(({kind,gems},id)=>({id,kind,gems,level:1,crop:-1,
-        count:Number(!!(t.done&(1<<id))),goal:1,coins:0,xp:0,claimed:!!(t.claimed&(1<<id))}));
-    return {day,blocked,main:growthTask(t.id,t.count),daily};
-}
-function taskStep(f:Farm,kind:'plant'|'water'|'harvest',crop:number,now:number){
-    const day=dayOf(now),last=taskDate(f),t=progressFor(f,Math.max(day,last));
-    if(day>=last){
-        if(kind==='harvest')t.done|=2;
-        if(kind==='water')t.done|=4;
-    }
-    const task=growthTask(t.id,t.count);
-    if(kind===task.kind&&crop===task.crop&&t.count<task.goal)t.count++;
-    // Plant and harvest are one pair. A player may work the entire field
-    // before opening the board. Preserve those real picks, never old stock.
-    if(task.kind==='plant'&&kind==='harvest'&&crop===task.crop&&(t.gathered??0)<t.count)
-        t.gathered=(t.gathered??0)+1;
-    f.tasks=t;
-}
-function claimTask(f:Farm,a:Action,now:number){
-    const list=farmTasks(f,now);
-    requireRule(!list.blocked,'请校准设备日期');
-    requireRule(a.crop===list.day,'日期已更新，请重新查看任务');
-    const daily=a.type==='claimDaily',task=daily?list.daily.find(d=>d.id===a.slot):list.main;
-    requireRule(task&&task.id===a.slot&&Object.keys(a).every(k=>k==='type'||k==='slot'||k==='crop'),'任务已更新，请重新查看');
-    requireRule(!task.claimed,'这份奖励已领取');
-    requireRule(task.count===task.goal&&f.level>=task.level,'任务尚未完成');
-    const t=progressFor(f,list.day);
-    if(daily){
-        t.claimed|=1<<task.id;t.gems+=task.gems;f.tasks=t;
-        return note(f,'每日任务，钻石 +'+task.gems);
-    }
-    const xp=f.xp+task.xp,need=nextXp(f.level),up=xp>=need;
-    requireRule(Number.isSafeInteger(xp)&&f.xp<need&&Number.isSafeInteger(t.id+2),'成长记录异常');
-    requireRule(Number.isSafeInteger(f.coins+task.coins+(up?LEVEL_BONUS:0)),'金币数量超出上限');
-    requireRule(!up||Number.isSafeInteger(f.bags+1),'肥料数量超出上限');
-    t.id++;t.count=t.gathered??0;t.gathered=0;
-    f.tasks=t;f.coins+=task.coins;earn(f,task.xp);
-    return note(f,'成长任务，金币 +'+task.coins+'，种植经验 +'+task.xp);
-}
-function issue(id:number,level:number):Ticket{
-    const n=CROPS.filter(c=>c.level<=level).length,i=id%n,qty=3+id%3;
-    return {id,i,qty,price:qty*CROPS[i].sell*2+5};
-}
-export function order(f:Farm):Ticket{
-    return f.ticket?.id===f.orders?f.ticket:issue(f.orders,f.level);
-}
 export function validOrders(f:Farm):boolean{
     if(f.ticket===undefined&&f.picnic===undefined)return true;
     const o=f.ticket,stage=f.picnic;
@@ -183,10 +66,6 @@ export function validOrders(f:Farm):boolean{
         const t=issue(o.id,c.level);
         return o.i===t.i&&o.qty===t.qty&&o.price===t.price;
     });
-}
-export function sharedPicnic(f:Farm){
-    const stage=f.picnic??0;
-    return stage<2&&stage===f.orders;
 }
 export function decorOpen(f:Farm,slot:number){
     return Number.isInteger(slot)&&slot>=0&&slot<DECOR.length&&(f.picnic??0)+(f.yard?.made??0)>slot;
@@ -218,37 +97,6 @@ export function advanceYard(f:Farm,now:number){
     const day=Math.max(dayOf(now),f.day);
     if(!f.yard||day>f.yard.day)f.yard={...yardOf(f),day,pick:-1,rank:0,done:false};
     return f.yard;
-}
-function recipe(id:number,prep:boolean):Meal{
-    const needs=[{i:id,qty:3}];
-    if(prep)needs.push({i:id===0||id===2||id===5?1:0,qty:2});
-    const value=needs.reduce((n,c)=>n+c.qty*CROPS[c.i].sell,0);
-    return {name:DISHES[id],id,needs,price:value*2+(prep?16:10),xp:prep?12+2*id:7};
-}
-function mealSources(f:Farm){
-    return Number(penOf(f,0).owned)+2*Number(penOf(f,1).owned);
-}
-function special(day:number,sources:number):Meal{
-    // Two of every four days use both products. A single animal is enough for its own dish.
-    const spec=SPECIALS[sources===3?[2,0,2,1][day%4]:sources-1];
-    const needs=spec.crop===null?[]:[{i:spec.crop,qty:2}];
-    const products=spec.products.map(i=>({i,qty:1}));
-    const value=needs.reduce((n,c)=>n+c.qty*CROPS[c.i].sell,0)+
-        products.reduce((n,p)=>n+p.qty*LIVESTOCK[p.i].sell,0);
-    return {id:spec.id,name:spec.name,needs,products,price:value*2+16,xp:spec.xp};
-}
-function choices(day:number,rank:number,sources=0){
-    const quick=day%2,prep=rank===1?1-quick:rank===2?2:3+day%(rank-2);
-    const menu=[recipe(quick,false),recipe(prep,true)];
-    if(sources)menu.push(special(day,sources));
-    return menu;
-}
-export function dailyMenu(f:Farm,now:number){
-    const day=dayOf(now),y=f.yard,blocked=day<Math.max(y?.day??-1,f.day);
-    const current=y&&y.day===day?y:null;
-    const sources=current&&current.pick>=0?current.sources:mealSources(f);
-    return {day,choices:choices(day,current?.rank||Math.min(5,f.level),sources),
-        pick:current?.pick??-1,done:current?.done??false,blocked};
 }
 function mealProducts(f:Farm,dish:Meal,now:number,serve:boolean){
     if(!dish.products)return;
@@ -304,20 +152,6 @@ function styleAction(f:Farm,slot:number,i:number,buy:boolean,now:number){
     y.styles[slot]=i;
     return note(f,'换上新'+DECOR[slot]+(buy?'，金币 -'+cost:''));
 }
-function reservedMeal(f:Farm,now?:number){
-    const y=f.yard;
-    // Time rollback cannot let an extra-sale silently consume the later day's reservation.
-    if(y&&y.pick>=0&&!y.done&&(now===undefined||dayOf(now)<=y.day))
-        return choices(y.day,y.rank,y.sources)[y.pick];
-}
-export function reservedStock(f:Farm,now?:number){
-    const keep=CROPS.map(()=>0),o=order(f);
-    keep[o.i]=o.qty;
-    const task=PICNIC[f.picnic??0];
-    if(task&&!sharedPicnic(f))for(const {i,qty} of task.needs)keep[i]+=qty;
-    for(const {i,qty} of reservedMeal(f,now)?.needs??[])keep[i]+=qty;
-    return keep;
-}
 // All explicit deliveries have equal priority. If the same crop is
 // promised twice, let the player choose which order gets it first.
 export function deliveryImpact(f:Farm,kind:string,now:number){
@@ -347,18 +181,14 @@ export function extraValue(f:Farm,now?:number){
     const keep=reservedStock(f,now);
     return f.stock.reduce((sum,n,i)=>sum+Math.max(0,n-keep[i])*CROPS[i].sell,0);
 }
-function emptyPen():Pen{return {owned:false,readyAt:0,stock:0};}
-export function penOf(f:Farm,i:number):Readonly<Pen>{
-    return f.ranch?.pens?.[i]??emptyPen();
-}
 export function validRanch(f:Farm){
     const r=f.ranch;
     if(r===undefined)return true;
     if(!r||r.version!==1&&r.version!==2||!Number.isSafeInteger(r.revision)||r.revision<1||
         !Number.isSafeInteger(r.at)||r.at<0||!Array.isArray(r.pens)||
-        r.pens.length!==(r.version===1?STARTER_PENS:LIVESTOCK.length)||
+        (r.version===1?r.pens.length!==STARTER_PENS:r.pens.length<ORIGINAL_PENS.length||r.pens.length>LIVESTOCK.length)||
         r.collected!==undefined&&(!Number.isSafeInteger(r.collected)||r.collected<0))return false;
-    let minActions=0,stock=0,starter=false,expanded=false;
+    let minActions=0,stock=0,starter=false,expanded=false,firstAllowed=false;
     const herd=husbandry(f).level;
     for(const [i,p] of r.pens.entries()){
         const spec=LIVESTOCK[i];
@@ -371,21 +201,18 @@ export function validRanch(f:Farm){
         const duration=spec.time*1000;
         if(f.level<spec.level||herd<spec.herd||p.readyAt>0&&(p.readyAt<duration||p.readyAt-duration>r.at))return false;
         if(i<STARTER_PENS)starter=true;else expanded=true;
+        if(spec.herd===1)firstAllowed=true;
         stock+=p.stock;
         minActions+=1+Number(p.readyAt!==0);
     }
     // Pre-1.1.14 stock may exceed the recorded collections. Never infer XP from stock or sales.
-    return starter&&expanded===(r.version===2)&&minActions+2*Math.max(stock,r.collected??0)<=r.revision;
-}
-export function spareFeed(f:Farm,i:number,now:number){
-    const crop=LIVESTOCK[i].feed;
-    return Math.max(0,f.stock[crop]-reservedStock(f,now)[crop]);
+    return (starter||firstAllowed)&&expanded===(r.version===2)&&minActions+2*Math.max(stock,r.collected??0)<=r.revision;
 }
 // The sequence prevents an old tap from matching a later cycle with identical balances.
 export function ranchQuote(f:Farm,i:number,now:number){
     const p=penOf(f,i);
     return JSON.stringify([i,f.ranch?.revision??0,p.owned,p.readyAt,p.stock,reservedProduct(f,i,now),
-        f.coins,f.level,f.ranch?.collected??0,saleQuote(f,now)]);
+        f.coins,f.level,f.ranch?.collected??0,husbandry(f).level,ranchOpen(f),saleQuote(f,now)]);
 }
 function ranchAction(f:Farm,a:Action,i:number,now:number){
     const spec=LIVESTOCK[i];
@@ -393,6 +220,7 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
     requireRule(validRanch(f),'牧场存档异常');
     requireRule(now>=(f.ranch?.at??0)&&dayOf(now)>=Math.max(f.day,f.yard?.day??-1),'请校准设备时间');
     requireRule(a.quote===ranchQuote(f,i,now),'牧场或库存已更新，请重新确认');
+    requireRule(ranchOpen(f),'收完草莓开放');
     requireRule(f.level>=spec.level,'种植 '+spec.level+' 级解锁');
     requireRule(husbandry(f).level>=spec.herd,'畜牧 '+spec.herd+' 级解锁');
     const r:Ranch=f.ranch??{version:1,revision:0,at:now,pens:Array.from({length:STARTER_PENS},emptyPen)};
@@ -403,7 +231,7 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
         requireRule(!p?.owned,'已有'+spec.name);
         requireRule(a.cost===spec.cost&&(a.qty===undefined||a.qty===1),'价格已更新，请重新确认');
         requireRule(f.coins>=spec.cost,'金币不足，去仓库出售收成');
-        if(r.version===1&&i>=STARTER_PENS){
+        if(i>=r.pens.length){
             r.version=2;
             while(r.pens.length<LIVESTOCK.length)r.pens.push(emptyPen());
         }
@@ -433,6 +261,7 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
         }
     }
     r.revision++;r.at=now;f.ranch=r;
+    if(a.type==='feedAnimal'||a.type==='collectAnimal')taskStep(f,a.type,-1,now,i);
     return note(f,msg);
 }
 // Equal totals can hide a different order, reservation or item mix.
@@ -476,15 +305,29 @@ function note(f:Farm,s:string){
 function requireRule(ok:unknown,msg:string):asserts ok {if(!ok)throw Error(msg);}
 function earn(f:Farm,n:number){
     f.xp+=n;
-    while(f.xp>=nextXp(f.level)){f.xp-=nextXp(f.level);f.level++;f.coins+=LEVEL_BONUS;f.bags++;}
+    while(f.xp>=nextXp(f.level)){f.xp-=nextXp(f.level);f.level++;f.coins+=LEVEL_BONUS;f.bags+=PLANT_REWARDS.bags;}
 }
 export function act(self:Farm,a:Action,now:number,other?:Farm,actorCode='邻居'):string {
     requireRule(other!==self,'不能访问自己的农场');requireRule(Number.isSafeInteger(now)&&now>=0,'农场时钟异常');
     requireRule(validTasks(self),'农场任务存档异常');
     // Keep an older player's previously visible order even if this very action levels them up.
     // Apply defaults only after success. A rejected action must not dirty the old save.
+    if(dayOf(now)<taskDate(self)&&self.tasks?.day!==taskDate(self)&&
+        ['sow','irrigate','reap','plant','buyPlant','harvest','feedAnimal','collectAnimal'].includes(a.type))
+        throw Error('请校准设备日期');
     const before=order(self);
-    const msg=applyAction(self,a,now,other,actorCode);
+    // Freeze today's board *before* the first successful action can consume a seed or feed.
+    // A denied operation must leave even an unversioned farm byte-for-byte unchanged.
+    const old=self.tasks;
+    let msg:string;
+    try{
+        enterTasks(self,now);
+        msg=applyAction(self,a,now,other,actorCode);
+    }catch(error){
+        if(old===undefined)delete self.tasks;
+        else self.tasks=old;
+        throw error;
+    }
     self.ticket??=before;self.picnic??=0;
     const y=advanceYard(self,now);
     // Each newly eligible first style belongs to this very same save revision.
@@ -500,7 +343,9 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     };
     if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
     switch(a.type){
-        case 'claimGrowth':case 'claimDaily':return claimTask(f,a,now);
+        case 'enterTasks':return '';
+        case 'viewStorage':case 'viewField':taskStep(self,a.type,-1,now);return '';
+        case 'claimGrowth':case 'claimHerd':case 'claimDaily':return note(f,claimTask(f,a,now,earn));
         case 'adopt':case 'feedAnimal':case 'collectAnimal':case 'sellProduct':return ranchAction(f,a,slot,now);
         case 'takeMeal':case 'serveMeal':return mealAction(f,a,now);
         case 'buyStyle':case 'wearStyle':return styleAction(f,slot,i,a.type==='buyStyle',now);
@@ -510,10 +355,10 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
                 (collect&&plant.end<=now||water&&plant.end>now&&!plant.wet)?k:-1).filter(k=>k>=0);
             requireRule(pick.length,collect?'还没有成熟的作物':water?'没有需要浇水的地块':'没有空地');
             if(!collect&&!water){
-                requireRule(Number.isInteger(i)&&c&&f.level>=c.level,'请选择可种植的种子');
+                requireRule(Number.isInteger(i)&&c&&cropOpen(f,i),'请选择可种植的种子');
                 requireRule(f.seeds[i]>=pick.length,'批量播种只用已有种子，请先补充');
             }
-            for(const k of pick)act(self,{type:collect?'harvest':water?'water':'plant',slot:k,crop:i},now);
+            for(const k of pick)applyAction(self,{type:collect?'harvest':water?'water':'plant',slot:k,crop:i},now,undefined,actorCode);
             return (collect?'收获':water?'浇水':'播种')+'完成，共 '+pick.length+' 块田';
         }
         case 'daily':
@@ -539,7 +384,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
         case 'sell':case 'sellAll':case 'sellExtra':return sell(f,a,now);
         case 'buy':case 'buyPlant':case 'plant':
             requireRule(Number.isInteger(i)&&c,'请选择种子');
-            requireRule(f.level>=c.level,'种植 '+c.level+' 级解锁');
+            requireRule(cropOpen(f,i),'种植 '+c.level+' 级解锁');
             if(a.type==='buy'){
                 const qty=a.qty;
                 requireRule(qty!==undefined&&Number.isInteger(qty)&&qty>=1&&qty<=MAX_SEED_BUY,'请选择有效购买数量');
@@ -591,6 +436,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     }else{
         requireRule((a.type==='weed'||a.type==='bug')&&a.type===p.trouble,'无需处理');
         msg=p.trouble==='bug'?'除虫':'除草';p.trouble='';p.cared=true;
+        if(!visitor)taskStep(self,'care',p.crop,now);
     }
     earn(self,1);
     if(visitor){note(f,actorCode+' 帮忙'+msg+'了');return note(self,'帮邻居'+msg+'，经验 +1');}
