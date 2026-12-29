@@ -1,3 +1,6 @@
+import {lightMotion} from './FarmMotion';
+import {footpath} from './FarmLane';
+import {YardRig} from './FarmYardRig';
 import {CROPS,GROWTH_RULES} from './FarmCatalog';
 import {cropIcon} from './FarmCrops';
 import {Graphics,Node} from 'cc';
@@ -51,7 +54,8 @@ export class FarmTrail {
     private pressed=false;
     private readonly walker:Node;
     private readonly feet:Node;
-    private readonly body:Node;
+    private readonly rig:YardRig;
+    private arriving=-1;
     private elapsed=-1;
     private fromX=0;
     private fromY=0;
@@ -83,8 +87,9 @@ export class FarmTrail {
         this.feet=uiNode(this.walker,'FootShadow');
         const shadow=this.feet.addComponent(Graphics);
         oval(shadow,2,0,14,4.5,'#4D391E',95);oval(shadow,0,0,10,2.5,'#3E3018',85);
-        this.body=uiNode(this.walker,'Stride');
-        theme.mountPortrait(this.body,8,29,false,false);
+        const original=uiNode(this.walker,'Source');
+        this.rig=new YardRig(this.walker,2,theme.mountPortrait(original,8,29,false,false).spriteFrame!);
+        original.active=false;
         this.walker.active=this.sign.active=false;
     }
     show(enabled:boolean,ready=false,open=false){
@@ -141,18 +146,55 @@ export class FarmTrail {
         this.fromX=frog?.active?frog.position.x:57;
         this.fromY=frog?.active?frog.position.y:-202;
         this.press(false);
-        this.walker.active=true;this.elapsed=0;
-        this.tick(0);
+        // Only the game loop consumes the handoff. With motion reduced,
+        // tick(0) would otherwise finish the crossing before it can switch pages.
+        this.walker.active=!lightMotion();this.elapsed=0;this.walker.setScale(.62,.62,1);
+        if(this.walker.active)this.tick(0);
+    }
+    private bound(side:number,f:number,step:number,t:number){
+        const lift=4*f*(1-f),swing=step%2?1:-1;
+        this.feet.setScale(1-lift*.22,1-lift*.34,1);
+        this.rig.skin.node.setScale(side,1,1);
+        this.rig.skin.node.setPosition(-side*lift*2,lift*12);
+        this.rig.pose(t,swing*lift,.08*swing*lift,0,0,(1-lift)*.62,lift,0);
+    }
+    // The same companion continues on the meadow path. This last part
+    // never blocks a tap, initiates a purchase or changes the camera.
+    arrive(overlay:Node){
+        if(lightMotion())return;
+        this.walker.parent=overlay.parent;
+        this.walker.setSiblingIndex(overlay.getSiblingIndex());
+        this.arriving=0;
+    }
+    leaveLane(){
+        if(this.arriving<0)return;
+        this.arriving=-1;this.walker.active=false;this.walker.parent=this.scene.world;
+    }
+    advance(dt:number){
+        if(this.arriving<0)return;
+        const u=(this.arriving+=Math.min(.06,dt))/2.14;
+        if(u>=1){this.leaveLane();return;}
+        const step=u*(footpath.length-1),i=Math.floor(step),t=step-i;
+        const [a,b]=footpath[i],[c,d]=footpath[i+1];
+        this.walker.active=true;
+        this.walker.setPosition(mix(a,c,t),mix(b,d,t));
+        const size=(.78-.34*u)*Math.min(1,(1-u)*11);
+        this.walker.setScale(size,size,1);
+        this.bound(i<4||i>=10?-1:1,step/2%1,Math.floor(step/2),this.arriving);
     }
     stop(){
+        this.leaveLane();
         if(!this.walking)return;
         this.walker.active=false;this.elapsed=-1;
         this.scene.position();
     }
-    tick(dt:number){
+    tick(dt:number,prepared=true){
         if(!this.walking)return false;
-        const u=(this.elapsed+=Math.min(dt,.06))/1.35;
-        if(u>=1){this.stop();return true;}
+        this.elapsed+=Math.min(dt,.06);
+        const u=lightMotion()?1:Math.min(1,this.elapsed/1.35);
+        // On a cache miss stay on the last painted footstep for a short
+        // grace period, then hand slow or failed loads to the retry UI.
+        if(u>=1&&(prepared||this.elapsed>=2.2||lightMotion())){this.stop();return true;}
         const lead=.26,approach=u<lead;
         const step=approach?u/lead:(u-lead)/(1-lead)*(route.length-1);
         const i=Math.min(route.length-2,Math.floor(step)),f=step-i;
@@ -160,12 +202,8 @@ export class FarmTrail {
         const t=approach?ease(f):mix(f,ease(f),.24);
         const x=approach?mix(this.fromX,a,t):mix(a,c,t);
         const y=approach?mix(this.fromY,b,t):mix(b,d,t);
-        const lift=4*f*(1-f),side=approach&&this.fromX>a?1:-1;
         this.walker.setPosition(x,y);
-        this.feet.setScale(1-lift*.22,1-lift*.34,1);
-        this.body.angle=side*lift*(i%2?4:8);
-        this.body.setScale(side,1,1);
-        this.body.setPosition(-side*lift*2,25+lift*(approach?10:6));
+        this.bound(approach&&this.fromX>a?1:-1,f,i,this.elapsed);
         // Frame the bridge, then follow the last few steps around the bend.
         // The user's lens stays untouched and can be restored on interruption.
         const {lens,world}=this.scene,q=ease(Math.min(1,u/.82)),z=mix(lens.zoom,2.1,q);

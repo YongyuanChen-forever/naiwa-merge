@@ -10,7 +10,8 @@ const shots=process.env.FARM_SHOTS;
 const classic='fruit-billion-physics-v3.naiwa-v35';
 const protectedKeys=[realKey,classic+':save','fruit-billion-physics-v3.naiwa:save','naiwa.cue.v1:save',
     'naiwa.stars.v1:save','naiwa.sling.v1:save','naiwa.garden.local:before-118','naiwa.garden.local:damaged-118','naiwa.lab.117:active','naiwa.lab.117:backup',
-        'naiwa.garden.local:before-119','naiwa.garden.local:damaged-119','naiwa.lab.118:active','naiwa.lab.118:backup'];
+        'naiwa.garden.local:before-119','naiwa.garden.local:damaged-119','naiwa.lab.118:active','naiwa.lab.118:backup',
+        'naiwa.garden.local:before-120','naiwa.garden.local:damaged-120','naiwa.lab.119:active','naiwa.lab.119:backup'];
 // One additional isolated context with an ended-round fixture exercises the actual settlement button.
 const settlement=JSON.stringify({formatVersion:1,namespace:classic,schemaVersion:2,revision:2,appliedKeys:[],data:{
     rulesVersion:'2.3-normal',best:'30',discovered:[],preferences:{music:false,effects:false,vibration:false},
@@ -30,7 +31,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
             data:{self:{...f,ranch},homes:[f,f,f],season:at,visit:at}});
         fixtures.push({name:realKey,value});
     }
-    if(width===430)fixtures.push({name:(release?'':'naiwa.lab.119:app:')+classic+':save',value:settlement});
+    if(width===430)fixtures.push({name:(release?'':'naiwa.lab.120:app:')+classic+':save',value:settlement});
     const context=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true,deviceScaleFactor:width>=768?1.5:2,
         storageState:{cookies:[],origins:[{origin,localStorage:fixtures}]}});
     try{
@@ -44,7 +45,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
                 const original=Storage.prototype[op];
                 Storage.prototype[op]=function(k,...rest){
                     if(/^(naiwa\.|fruit-billion-physics-v3\.)/.test(k))keysSeen.push(k);
-                    if(op==='setItem'&&window.refuseTestWrite&&k==='naiwa.lab.119:active')
+                    if(op==='setItem'&&window.refuseTestWrite&&k==='naiwa.lab.120:active')
                         throw new DOMException('Synthetic test quota','QuotaExceededError');
                     return original.call(this,k,...rest);
                 };
@@ -74,7 +75,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
                 };
                 window.canvasLab=()=>ccLab.director.getScene()?.getChildByName('Canvas');
                 window.hubLab=()=>canvasLab()?.getComponent('NaiwaPreviewBootstrap')?.maps;
-                window.readLab=()=>JSON.parse(JSON.parse(localStorage.getItem('naiwa.lab.119:active')).raw).data.self;
+                window.readLab=()=>JSON.parse(JSON.parse(localStorage.getItem('naiwa.lab.120:active')).raw).data.self;
                 window.pointLab=target=>{
                     const c=canvasLab(),stage=c.getChildByName(target.classic?'NaiwaPreviewStage':'IslandStage').getComponent(ccLab.UITransform);
                     const button=typeof target==='string'?hubLab().lab.buttons.find(b=>b.id===target):target;
@@ -119,7 +120,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
         const check=async()=>{
             const state=await page.evaluate(keys=>({keys:[...new Set(keysSeen)],real:keys.map(k=>localStorage[k])}),protectedKeys);
             assert.deepEqual(state.real,protectedKeys.map(()=>sentinel));
-            assert.ok(state.keys.length&&state.keys.every(k=>k.startsWith('naiwa.lab.119:')),JSON.stringify(state));
+            assert.ok(state.keys.length&&state.keys.every(k=>k.startsWith('naiwa.lab.120:')),JSON.stringify(state));
             assert.deepEqual(errors,[]);
         };
         const entry=async()=>{
@@ -192,10 +193,14 @@ async function exercise(browser,origin,width,height,capsule,bottom){
         await farmTap('save-retry');
         assert.deepEqual(await page.evaluate(()=>readLab()),earned);
         await shot('write-retried');
-        await tap('lab');await tap('preset-8');await tap('close');
+        await tap('lab');await tap('preset-8');
+        assert.equal(await page.evaluate(()=>readLab().picnic),3);
+        await tap('preset-9');
+        assert.equal(await page.evaluate(()=>readLab().ranch.pens.filter(p=>p.owned).length),8);
+        await tap('preset-10');await tap('close');
         assert.equal(await page.evaluate(()=>hubLab().farm.local.issue),'invalid-save');
         await shot('broken');
-        await tap('lab');await shot('recovery');await tap('preset-9');
+        await tap('lab');await shot('recovery');await tap('preset-11');
         assert.equal(await page.evaluate(()=>hubLab().farm.local.issue),'future-schema');
         await tap('restore');
         assert.equal(await page.evaluate(()=>hubLab().farm.me.tasks.count),2);

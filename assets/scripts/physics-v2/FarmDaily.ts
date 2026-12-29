@@ -99,7 +99,8 @@ export function drawDaily(f:Farm,now:number,seed:number,recent:string[][]):Daily
     add('login');
 
     const countBefore=options.length,spare=new Map<number,number>();
-    if(ranchOpen(f)&&now>=(f.ranch?.at??0)){
+    // Draw only against available crops. A shared or future grass portion is never guaranteed.
+    if(ranchOpen(f)&&now>=Math.max(f.ranch?.at??0,f.houses.at)){
         for(const [i,a] of LIVESTOCK.entries()){
             const pen=penOf(f,i);
             if(!pen.owned||pen.readyAt>until)continue;

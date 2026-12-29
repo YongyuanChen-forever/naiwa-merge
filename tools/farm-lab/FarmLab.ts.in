@@ -1,22 +1,24 @@
 // Development copy only. No application key can reach the backing store unprefixed.
 import type {StoragePort} from '../../vendor/wechat-minigame-kit/src/store.js';
 import {FarmBook,validFarm} from './FarmBook';
-import {CROPS,LIVESTOCK,act,dayOf,farmTasks,husbandry,ranchOpen,penOf,barnStep,type Farm} from './FarmCore';
+import {CROPS,LIVESTOCK,act,dayOf,farmTasks,husbandry,ranchOpen,penOf,barnStep,houseOf,GRASS_INTERVAL,type Farm} from './FarmCore';
 import {ORIGINAL_CROPS,ORIGINAL_PENS} from './FarmCatalog';
 
-const prefix='naiwa.lab.119:';
+const prefix='naiwa.lab.120:';
 const farmKey='naiwa.garden.local:save';
 const active=prefix+'active', backup=prefix+'backup';
 const start=Date.UTC(2026,0,1,1); // Beijing 09:00
-type Extra={before?:string;damaged?:string;before118?:string;damaged118?:string};
+type Extra={before?:string;damaged?:string;before119?:string;damaged119?:string;before118?:string;damaged118?:string};
 type RecordData=Extra&{at:number;wall:number;raw:string};
 // Migration checkpoints and quarantines belong to the test snapshot that
 // created them. Switching presets or restoring test time swaps them together.
-const side=(key:string)=>key==='naiwa.garden.local:before-119'?'before':
-    key==='naiwa.garden.local:damaged-119'?'damaged':
+const side=(key:string)=>key==='naiwa.garden.local:before-120'?'before':
+    key==='naiwa.garden.local:damaged-120'?'damaged':
+    key==='naiwa.garden.local:before-119'?'before119':
+    key==='naiwa.garden.local:damaged-119'?'damaged119':
     key==='naiwa.garden.local:before-118'?'before118':
     key==='naiwa.garden.local:damaged-118'?'damaged118':null;
-export const presets=['新手','草莓 2/3','牧场刚开','旧四只在产','新品刚解锁','全解锁','缺粮零金币','旧山羊在产','损坏档','未知版本'] as const;
+export const presets=['新手','草莓 2/3','牧场刚开','旧四只在产','新品刚解锁','全解锁','缺粮零金币','旧山羊在产','三位到齐','全动物','损坏档','未知版本'] as const;
 type Preset=typeof presets[number];
 
 function snapshot(raw:string|null,at:number){
@@ -24,7 +26,7 @@ function snapshot(raw:string|null,at:number){
     return new FarmBook({read:k=>k===farmKey?raw:null,write:()=>false},at);
 }
 function pack(data:FarmBook['data'],revision=0){
-    return JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:data.marketVersion===1?2:1,revision,appliedKeys:[],data});
+    return JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:data.marketVersion===1?3:1,revision,appliedKeys:[],data});
 }
 function verify(raw:string,at:number){
     const book=snapshot(raw,at);
@@ -54,16 +56,21 @@ function presetRaw(name:Preset){
     if(name==='未知版本')return JSON.stringify({...JSON.parse(pack(data)),schemaVersion:999});
     if(name!=='新手'){
         strawberry(f,name!=='草莓 2/3');
-        if(name!=='草莓 2/3'&&name!=='牧场刚开'){
+        if(name==='三位到齐'){
+            // Complete the same three transactions as a player. Leave today's meal open.
+            f.stock.fill(25);f.coins=500;
+            for(let slot=0;slot<3;slot++)act(f,{type:'picnic',slot},start);
+        }else if(name!=='草莓 2/3'&&name!=='牧场刚开'){
             const oldFour=name==='旧四只在产',oldGoat=name==='旧山羊在产';
-            const legacy=oldFour||oldGoat,full=name==='全解锁',poor=name==='缺粮零金币';
+            const legacy=oldFour||oldGoat,full=name==='全解锁'||name==='全动物',poor=name==='缺粮零金币';
             const goat=LIVESTOCK.findIndex(a=>a.id==='goat');
             const count=full||poor?LIVESTOCK.length:oldGoat?goat+1:ORIGINAL_PENS.length;
             const producing=!full&&!poor;
             const herd=legacy?5:Math.max(...LIVESTOCK.map(a=>a.herd));
             const collected=herd*herd-1;
             f.level=legacy?7:full||poor?20:Math.max(...CROPS.map(c=>c.level));
-            f.barn=full||poor?3:1;
+            const tier=full||poor?4:2;
+            Object.assign(f.houses,{small:tier,large:tier,at:start,grass:poor?0:full?6:3,nextAt:poor?start+GRASS_INTERVAL:0});
             f.xp=0;f.coins=poor?0:3000;
             f.seeds=CROPS.map(c=>full?18:poor||c.slot>=ORIGINAL_CROPS.length?0:6);
             f.stock=CROPS.map(c=>poor||!full&&c.slot>=ORIGINAL_CROPS.length?0:25);
@@ -77,7 +84,7 @@ function presetRaw(name:Preset){
                 const slots=oldFour?ORIGINAL_CROPS.length:CROPS.findIndex(c=>c.id==='potato')+1;
                 for(const farm of [f,...data.homes]){
                     farm.stock.length=farm.seeds.length=slots;
-                    delete farm.barn;
+                    Reflect.deleteProperty(farm,'houses');
                 }
             }
         }
@@ -124,14 +131,14 @@ export class FarmLab {
         if(text==null)return null;
         if(typeof text!=='string')throw Error('read-failed');
         const r=JSON.parse(text);
-        if(!r||[r.before,r.damaged,r.before118,r.damaged118].some(v=>v!==undefined&&typeof v!=='string')||typeof r.raw!=='string'||!r.raw||![r.at,r.wall].every(v=>Number.isSafeInteger(v)&&v>=0&&v<8e15))
+        if(!r||[r.before,r.damaged,r.before119,r.damaged119,r.before118,r.damaged118].some(v=>v!==undefined&&typeof v!=='string')||typeof r.raw!=='string'||!r.raw||![r.at,r.wall].every(v=>Number.isSafeInteger(v)&&v>=0&&v<8e15))
             throw Error('read-failed');
         return r;
     }
     private commit(key:string,raw:string,at:number,extra:Extra={}){
         const wall=this.clock();
         const text=JSON.stringify({at,wall,raw,before:extra.before,damaged:extra.damaged,
-            before118:extra.before118,damaged118:extra.damaged118});
+            before119:extra.before119,damaged119:extra.damaged119,before118:extra.before118,damaged118:extra.damaged118});
         if(!this.backing.write(key,text)||this.backing.read(key)!==text)throw Error('save-failed');
         if(key===active){this.at=at;this.origin=wall;}
         return true;
@@ -199,7 +206,7 @@ export class FarmLab {
         if(!ranchOpen(f))throw Error('请先开放牧场');
         const a=LIVESTOCK[i],owned=state!=='未养';
         if(owned&&(a.level>f.level||a.herd>husbandry(f).level))throw Error('请先调高对应等级');
-        if(owned&&(f.barn??1)<barnStep(i))throw Error('请先扩建牧舍');
+        if(owned&&f.houses[houseOf(i)]<barnStep(i))throw Error('请先扩建牧舍');
         const r=f.ranch??={version:1,revision:0,at,pens:[]};
         while(r.pens.length<=Math.max(i,1))r.pens.push({owned:false,readyAt:0,stock:0});
         const p=r.pens[i];

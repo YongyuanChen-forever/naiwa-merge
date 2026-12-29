@@ -69,7 +69,7 @@ export function validTicket(f:Farm,o:Ticket){
         (g.kind==='crop'?CROPS[g.i].level<=level:penOf(f,g.i).owned);
 }
 // A daily feed and collect for the same hungry animal only need one ration.
-function feedBudget(f:Farm,i:number,now:number){
+export function feedBudget(f:Farm,i:number,now:number){
     const t=f.tasks;
     if(t?.version!==2||t.day!==dayOf(now))return 0;
     const animals=new Set<number>();
@@ -204,7 +204,7 @@ function recommend(f:Farm,now:number,rank:number){
         const canRaise=(m.products??[]).every(p=>{
             const pen=penOf(f,p.i),a=LIVESTOCK[p.i];
             return pen.stock>=p.qty||(pen.readyAt?pen.readyAt<=cutoff:
-                free(a.feed)>Number(m.needs.some(c=>c.i===a.feed))&&now+a.time*1000<=cutoff);
+                (canGraze(f,p.i,now)||free(a.feed)>Number(m.needs.some(c=>c.i===a.feed)))&&now+a.time*1000<=cutoff);
         });
         if(canGrow&&canRaise)dishes.push(m);
     }
@@ -253,3 +253,39 @@ export function ranchOpen(f:Farm){
     return !!(f.tasks?.version===2&&f.tasks.open||achieved(f.tasks)||f.ranch?.pens.some(p=>p.owned));
 }
 export function cropOpen(f:Farm,i:number){return !!CROPS[i]&&f.level>=CROPS[i].level;}
+
+// House requirements are independent of the legacy atlas zone, slot and shop order.
+export type House='small'|'large';
+export type Ration='crop'|'grass';
+export interface Houses {
+    version:1;small:number;large:number;revision:number;at:number;
+    grass:number;nextAt:number;
+}
+export const residents:Record<string,[House,number]>={
+    hen:['small',1],duck:['small',2],'angora-rabbit':['small',3],bee:['small',4],
+    cow:['large',1],sheep:['large',2],goat:['large',3],alpaca:['large',4],
+};
+const prices={small:[0,40,100,180],large:[0,65,140,250]};
+const capacity=[2,3,4,6];
+export const GRASS_INTERVAL=7200000;
+export const houseOf=(i:number)=>residents[LIVESTOCK[i].id][0];
+export const barnStep=(i:number)=>residents[LIVESTOCK[i].id][1];
+export const upgradeCost=(house:House,to:number)=>prices[house][to-1]??0;
+export const grassCap=(tier:number)=>capacity[tier-1];
+export function baseHouses():Houses{
+    // The two starter portions are inaccessible until the strawberry milestone.
+    return {version:1,small:1,large:1,revision:0,at:0,grass:2,nextAt:0};
+}
+export function grassState(f:Farm,now:number){
+    const {large,grass,nextAt,at}=f.houses,cap=grassCap(large);
+    if(!ranchOpen(f))return {count:0,cap,nextAt:0};
+    const elapsed=Math.max(now,at,f.ranch?.at??0)-nextAt;
+    const gained=nextAt&&elapsed>=0?1+Math.floor(elapsed/GRASS_INTERVAL):0;
+    const count=Math.min(cap,grass+gained);
+    // Extra hours at full capacity never carry over into the next cycle.
+    return {count,cap,nextAt:count===cap?0:nextAt+gained*GRASS_INTERVAL};
+}
+export function canGraze(f:Farm,i:number,now:number){
+    const p=penOf(f,i);
+    return p.owned&&!p.readyAt&&houseOf(i)==='large'&&grassState(f,now).count>0;
+}

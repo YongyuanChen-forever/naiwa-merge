@@ -64,14 +64,15 @@ async function main(){
         await exercise(browser,origin,390,844,raw,async function legacyGoat({page,read,hit,drag,capture,button}){
             assert.equal(await page.evaluate(k=>localStorage.getItem(k),BACK),raw);
             const entered=await read();
-            assert.equal(entered.barn,2);
+            assert.equal(entered.houses.large,3);
             assert.deepEqual(entered.ranch,saved.ranch);
             verify('entered',entered,2,560,pen.readyAt);
             await drag([144,-255]);
             await page.waitForFunction(()=>farm().page==='ranch'&&farm().ranch.scene.ready);
             const ids=await page.evaluate(()=>farm().buttons.map(b=>b.id));
             assert.ok(!ids.some(id=>id.startsWith('ranch-zone-')));
-            assert.equal(ids.filter(id=>id.startsWith('ranch-pen-')).length,6);
+            assert.deepEqual(ids.filter(id=>id.startsWith('ranch-pen-')).sort(),
+                saved.ranch.pens.flatMap((p,i)=>p.owned?['ranch-pen-'+i]:[]).sort(),'only residents have outdoor actions');
             await capture('01-working');
             await hit('ranch-pen-'+slot);
             assert.deepEqual(await read(),entered,'pending milk cannot be collected early');

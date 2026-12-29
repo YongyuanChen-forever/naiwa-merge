@@ -65,8 +65,14 @@ test('1.1.18 old parser reconstructs missing ticket and shared first two picnic 
     assert.equal(c.sharedPicnic(valid(b)),false);
 });
 
-const currentKey='naiwa.garden.local:before-119',priorKey='naiwa.garden.local:before-118';
-const damaged='naiwa.garden.local:damaged-119',priorDamaged='naiwa.garden.local:damaged-118';
+const currentKey='naiwa.garden.local:before-120',priorKey='naiwa.garden.local:before-118';
+const damaged='naiwa.garden.local:damaged-120',priorDamaged='naiwa.garden.local:damaged-118';
+function converted(f){
+    const {barn,...rest}=f,open=!!f.ranch;
+    const houses={version:1,revision:0,small:open?barn+1:1,large:open?barn+1:1,
+        at:open?T:0,grass:2,nextAt:open?T+7200000:0};
+    return {...rest,houses};
+}
 const buyOne={type:'buy',crop:0,qty:1,cost:3};
 const serve=(c,d,t=T)=>({type:'serveMeal',slot:c.dayOf(t),crop:d.id});
 const warehouse=(c,f,type='order',at=T)=>({type,slot:f.orders,quote:c.saleQuote(f,at)});
@@ -77,8 +83,8 @@ function denied(b,p,a,t=T){
     assert.equal(p.raw,before,'no write or reward on '+a.type);
     assert.deepEqual(valid(b),parse(before).data.self);
 }
-test('15 → 17 → refused 15 → 19 → refused 18: preserve active progress AND the earlier checkpoint',async()=>{
-    const valley=await load(15),hill=await load(17),barn=await load(18),c=await load(19);
+test('15 → 17 → refused 15 → 20 → refused 18: preserve active progress AND the earlier checkpoint',async()=>{
+    const valley=await load(15),hill=await load(17),barn=await load(18),c=await load(20);
     const p=memory(fixture(valley)), initial=valid(new valley.FarmBook(p,T));
     const middle=step(hill,p,'goat');
     const before=p.raw;
@@ -89,7 +95,7 @@ test('15 → 17 → refused 15 → 19 → refused 18: preserve active progress A
     assert.equal(p.raw,before);
     play(b,p,buyOne);
     assert.equal(p.read(currentKey),before);
-    assert.equal(parse(p.raw).schemaVersion,2);
+    assert.equal(parse(p.raw).schemaVersion,3);
     const restored=new c.FarmBook(p,T);
     assert.equal(valid(restored).coins,initial.coins-340-3);
     refuses(barn,p,'future-schema');
@@ -99,7 +105,7 @@ test('15 → 17 → refused 15 → 19 → refused 18: preserve active progress A
     assert.deepEqual(valid(new c.FarmBook(p,T)),valid(restored));
 });
 test('18 menus and all three neighbours survive previews, level changes, retries and later rewards',async()=>{
-    const barn=await load(18), c=await load(19);
+    const barn=await load(18), c=await load(20);
     for(const pick of [-1,0,1]){
         const {raw,meal}=await kitchen(pick);
         const old=parse(raw),f=old.data.self;
@@ -110,8 +116,8 @@ test('18 menus and all three neighbours survive previews, level changes, retries
         p.data.set(priorDamaged,'{already damaged');
         valid(new barn.FarmBook(p,T));
         const b=new c.FarmBook(p,T);
-        assert.deepEqual(valid(b),f);
-        assert.deepEqual(b.data.homes,old.data.homes);
+        assert.deepEqual(valid(b),converted(f));
+        assert.deepEqual(b.data.homes,old.data.homes.map(converted));
         b.refresh(T);
         assert.deepEqual(p.writes,[]);
         assert.equal(p.raw,original);
@@ -128,9 +134,9 @@ test('18 menus and all three neighbours survive previews, level changes, retries
         assert.deepEqual(after.tasks,f.tasks);
         assert.deepEqual(after.seeds,f.seeds);
         assert.deepEqual(after.stock,f.stock.map((n,i)=>i===f.ticket.i?n-f.ticket.qty:n));
-        assert.deepEqual(parse(p.raw).data.homes,old.data.homes);
+        assert.deepEqual(parse(p.raw).data.homes,old.data.homes.map(converted));
         assert.deepEqual(parse(p.raw).appliedKeys,old.appliedKeys);
-        assert.equal(parse(p.raw).schemaVersion,2);
+        assert.equal(parse(p.raw).schemaVersion,3);
         assert.deepEqual(p.writes,[currentKey,KEY]);
         assert.equal(p.read(currentKey),original);
         assert.equal(p.read(priorKey),firstCheckpoint);
@@ -161,11 +167,11 @@ test('18 menus and all three neighbours survive previews, level changes, retries
         assert.equal(p.raw,final);
         assert.equal(p.read(priorKey),firstCheckpoint);
         assert.equal(p.read(currentKey),original);
-        console.log('18→19',pick,'rev',old.revision,'→',parse(final).revision,'coins',f.coins,'→',parse(final).data.self.coins);
+        console.log('18→20',pick,'rev',old.revision,'→',parse(final).revision,'coins',f.coins,'→',parse(final).data.self.coins);
     }
 });
 test('an old farm without tickets keeps all four 18 prices through the first transaction and level-up',async()=>{
-    const c=await load(19), old=await load(18), data=parse(fixture(old));
+    const c=await load(20), old=await load(18), data=parse(fixture(old));
     const f=data.data.self;
     for(const [index,farm] of [f,...data.data.homes].entries()){
         delete farm.picnic;
@@ -189,7 +195,7 @@ test('an old farm without tickets keeps all four 18 prices through the first tra
     assert.equal(p.read(currentKey),stringify(data));
 });
 test('old zero ticket and picnic continue through two shared deliveries without double credit',async()=>{
-    const c=await load(19),old=await load(18), env=parse(fixture(old));
+    const c=await load(20),old=await load(18), env=parse(fixture(old));
     const f=env.data.self;
     delete f.ticket;delete f.picnic;
     f.stock[0]=3;f.stock[1]=4;
@@ -208,7 +214,7 @@ test('old zero ticket and picnic continue through two shared deliveries without 
     assert.equal(valid(new c.FarmBook(p,T)).ticket.version,2);
 });
 test('the latest checkpoint wins, the older one stays read-only and a concurrent upgrade blocks restore',async()=>{
-    const c=await load(19), previous=fixture(await load(15)), {raw}=await kitchen(1);
+    const c=await load(20), previous=fixture(await load(15)), {raw}=await kitchen(1);
     for(const missing of [true,false])for(const latest of [true,false]){
         const p=memory(missing?undefined:'{broken');
         p.data.set(priorKey,previous);
@@ -228,7 +234,7 @@ test('the latest checkpoint wins, the older one stays read-only and a concurrent
         assert.equal(p.read(damaged),missing?undefined:'{broken');
         assert.equal(p.read(currentKey),latest?raw:undefined);
         const chosen=parse(latest?raw:previous), result=parse(p.raw);
-        assert.equal(result.schemaVersion,2);
+        assert.equal(result.schemaVersion,3);
         assert.equal(result.revision,chosen.revision+1);
         assert.equal(result.data.self.coins,chosen.data.self.coins);
         assert.deepEqual(result.appliedKeys,chosen.appliedKeys);
@@ -243,7 +249,7 @@ test('the latest checkpoint wins, the older one stays read-only and a concurrent
     assert.deepEqual(p.writes,[]);
 });
 test('unknown market, ticket or meal versions cannot be replaced, even by a valid checkpoint',async()=>{
-    const c=await load(19), {raw}=await kitchen(0);
+    const c=await load(20), {raw}=await kitchen(0);
     for(const edit of [v=>v.marketVersion=2,v=>v.self.ticket.version=9,v=>v.self.yard.version=9,
         v=>v.homes[2].ticket.version=9,v=>v.homes[0].yard={...v.self.yard,version:9}]){
         const env=parse(raw);
@@ -306,8 +312,8 @@ function retryTransaction(c,p,b,a,ack){
     denied(reloaded,p,a);
     return valid(reloaded);
 }
-test('18 → 19 fibre: reserve once, undo at most once, recover after uncertain acknowledgements on either path',async()=>{
-    const c=await load(19), original=await oldStock('alpaca-fiber');
+test('18 → 20 fibre: reserve once, undo at most once, recover after uncertain acknowledgements on either path',async()=>{
+    const c=await load(20), original=await oldStock('alpaca-fiber');
     for(const undo of [true,false]){
         const p=memory(original), b=new c.FarmBook(p,T);
         const base=play(b,p,warehouse(c,valid(b)));
@@ -336,8 +342,8 @@ test('18 → 19 fibre: reserve once, undo at most once, recover after uncertain 
         assert.equal(p.read(currentKey),original);
     }
 });
-test('18 → 19 porridge: one remaining wheat and goat milk stay reserved through rollback and restart',async()=>{
-    const c=await load(19), original=await oldStock('goat-milk');
+test('18 → 20 porridge: one remaining wheat and goat milk stay reserved through rollback and restart',async()=>{
+    const c=await load(20), original=await oldStock('goat-milk');
     for(const finish of [true,false]){
         const p=memory(original), b=new c.FarmBook(p,T);
         const menu=c.dailyMenu(valid(b),T), dish=menu.choices[2];
@@ -378,7 +384,7 @@ test('18 → 19 porridge: one remaining wheat and goat milk stay reserved throug
     }
 });
 test('new ticket and menu never accept tampered IDs, price or count from disk',async()=>{
-    const c=await load(19), p=memory(await oldStock('alpaca-fiber'));
+    const c=await load(20), p=memory(await oldStock('alpaca-fiber'));
     const b=new c.FarmBook(p,T);
     play(b,p,warehouse(c,valid(b)));
     const q=memory(await oldStock('goat-milk')), a=new c.FarmBook(q,T);
@@ -401,7 +407,7 @@ test('new ticket and menu never accept tampered IDs, price or count from disk',a
 });
 
 test('a byte change to the old primary before the first transaction is a conflict, not a perpetual backup error',async()=>{
-    const c=await load(19),original=fixture(await load(18));
+    const c=await load(20),original=fixture(await load(18));
     const p=memory(original),b=new c.FarmBook(p,T);
     const reformatted=stringify(parse(original),null,2);
     p.raw=reformatted;
@@ -410,7 +416,7 @@ test('a byte change to the old primary before the first transaction is a conflic
     assert.equal(p.raw,reformatted);
     assert.deepEqual(p.writes,[]);
     b.retry();
-    assert.deepEqual(valid(b),parse(original).data.self);
+    assert.deepEqual(valid(b),converted(parse(original).data.self));
     play(b,p,buyOne);
     assert.equal(p.read(currentKey),reformatted);
     assert.equal(parse(p.raw).revision,parse(original).revision+1);

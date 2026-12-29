@@ -25,7 +25,7 @@ function open(c,raw){
     return {apply,raw:()=>p.raw,read:()=>valid(b)};
 }
 async function setup(counts){
-    const c=await load(19), prior=await load(18);
+    const c=await load(20), prior=await load(18);
     const env=JSON.parse(fixture(prior)),f=env.data.self;
     delete f.tasks;
     f.level=18; f.xp=0; f.barn=3;

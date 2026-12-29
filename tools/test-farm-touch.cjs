@@ -130,20 +130,42 @@ async function exercise(browser, origin, width, height, saved, scenario, inset, 
         }
         await drag([0, -324]);
         await page.waitForFunction(() => farm()?.scene.ready);
+        let deferred;
         if(!recovery){
             const initial = JSON.parse(saved).data.self;
             const {tasks, yard, ...economic} = await read();
             const {tasks: oldTasks, yard: oldYard, ...expected} = initial;
             for(const name of ['seeds','stock'])while(expected[name].length<12)expected[name].push(0);
-            expected.barn??=(initial.ranch?.pens.some((p,i)=>i>=4&&p.owned)||initial.ranch?.collected>=15&&initial.level>=5?2:1);
+            if(!economic.houses&&process.argv.includes('--before')){
+                expected.barn??=(initial.ranch?.pens.some((p,i)=>i>=4&&p.owned)||initial.ranch?.collected>=15&&initial.level>=5?2:1);
+            }else if(!initial.houses){
+                const open=!!(oldTasks?.open||oldTasks?.id>8||oldTasks?.id===8&&oldTasks.count>=3||initial.ranch?.pens.some(p=>p.owned));
+                const hill=(initial.ranch?.collected??0)*2+(oldTasks?.bonusXp??0)>=30&&initial.level>=5;
+                const tier=open?(initial.barn??(hill?2:1))+1:1;
+                const at=economic.houses.at;
+                if(open)assert.ok(at>=Math.max(clock,initial.ranch?.at??0)&&at<=await page.evaluate(()=>Date.now()));
+                else assert.equal(at,0);
+                expected.houses={version:1,small:tier,large:tier,revision:0,at,grass:2,nextAt:open?at+7200000:0};
+                initial.ranch?.pens.forEach((p,i)=>{
+                    if(!p.owned)return;
+                    const house=i%2?'large':'small';
+                    expected.houses[house]=Math.max(expected.houses[house],1+Math.floor(i/2));
+                });
+                delete expected.barn;
+            }
             assert.deepEqual(economic,expected,'entry cannot spend or change the previous farm');
             if(oldYard)assert.deepEqual(yard,oldYard);
             assert.equal(tasks.version,2);
             assert.equal(tasks.id,oldTasks?.id??1);
             assert.equal(tasks.daily.length,3);
             assert.equal(tasks.gems,oldTasks?.gems??0);
-            assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).data.self,key),await read());
-
+            // A migration with no refresh is deliberately kept in memory until the first transaction.
+            const raw=await page.evaluate(key=>localStorage.getItem(key),key);
+            const disk=JSON.parse(raw);
+            if(disk.schemaVersion<3 && economic.houses){
+                assert.equal(raw,saved,'opening an old farm must leave its original bytes intact');
+                deferred=await read();
+            }else assert.deepEqual(disk.data.self,await read());
         }
         const capture = async tag => {
             if (!process.env.FARM_SHOTS) return;
@@ -152,7 +174,11 @@ async function exercise(browser, origin, width, height, saved, scenario, inset, 
             await page.screenshot({path:path.join(process.env.FARM_SHOTS,tag+'-'+width+'.png')});
         };
         await scenario({ page, hold, release, drag, hit, button, go, field, camera, read, capture });
-        if(!recovery)assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).data.self, key), await read());
+        if(!recovery){
+            const raw=await page.evaluate(key=>localStorage.getItem(key),key);
+            if(deferred && raw===saved)assert.deepEqual(await read(),deferred,'a changed farm must have a matching write');
+            else assert.deepEqual(JSON.parse(raw).data.self,await read());
+        }
         assert.deepEqual(errors, []);
         console.log('PASS', width + '×' + height, scenario.name);
     } catch(e) {
@@ -473,7 +499,7 @@ async function picnicBank({ page, drag, hit, camera, read }) {
     const spot = () => page.evaluate(() => {
         const f = farm(), l = f.scene.lens, n = f.album.small.root;
         if (!n.activeInHierarchy) throw Error('Picnic hidden on the near bank');
-        return [l.x + n.position.x * l.zoom, l.y + n.position.y * l.zoom];
+        return [l.x + (n.position.x+39) * l.zoom, l.y + (n.position.y-32) * l.zoom];
     });
     assert.equal(await page.evaluate(() => farm().scene.signs[1].getChildByName('Name')
         .getComponent(engine.Label).string), '商店');
@@ -520,11 +546,14 @@ async function firstGuest({ page, drag, hit, read }) {
         assert.equal(await current(), 'land', 'empty grass above the cloth');
     }
     await drag([-6, -85]);
-    assert.equal(await current(), 'picnic', 'tap the rabbit');
+    assert.equal(await current(), 'land', 'old guest seat is no longer a picnic button');
+    await drag([33, -139]);
+    assert.equal(await current(), 'picnic', 'tap the basket');
     await hit('tab0');
     await drag([0, -140], [0, 135]);
     await drag([62, -152]);
-    assert.equal(await current(), 'picnic', 'tap the tablecloth');
+    assert.equal(await current(), 'yard', 'tap the tablecloth');
+    assert.equal(await page.evaluate(()=>farm().spot),0);
     assert.deepEqual(await read(), before);
 }
 
@@ -554,7 +583,7 @@ async function livingYard({ page, drag, hold, release, hit, button, camera, read
     await page.waitForFunction(() => farm().scene.life.flowers.drops.some(n => n.activeInHierarchy));
     assert.deepEqual(await read(), before, 'watching or greeting must not actually water or charge');
     await hit('sign-yard');
-    assert.deepEqual(await active(), ['yard', 0, 0, false, true]);
+    assert.deepEqual(await active(), ['yard', -1, 0, false, true]);
     await hit('yard-object-1');
     await hit('sample11');
     assert.deepEqual(await view(), [0, 1, 0]);
@@ -573,6 +602,8 @@ async function livingYard({ page, drag, hold, release, hit, button, camera, read
     await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
     assert.deepEqual(await read(), before);
     assert.deepEqual(await view(), [0, 0, 0], 'interrupted preview must not stay equipped');
+    assert.equal((await active())[1],-1);
+    await hit('yard-object-1');
     await hit('sample11');
     await hit('preview-style-1-1');
     await hit('buy-style-1-1');
@@ -580,7 +611,8 @@ async function livingYard({ page, drag, hold, release, hit, button, camera, read
     const bought = await read();
     assert.equal(bought.coins, before.coins - 38);
     assert.deepEqual(bought.yard.styles, [0, 1, 0]);
-    await hit('yard-view');
+    await hit('yard-back');
+    await drag([0,-140],[0,135]);
     assert.equal((await active())[0], 'land');
     assert.deepEqual(await view(), [0, 1, 0]);
     assert.equal(await page.evaluate(() => farm().scene.life.dog.root.activeInHierarchy), false);
@@ -598,7 +630,7 @@ async function livingYard({ page, drag, hold, release, hit, button, camera, read
     await hit('yard-back');
     assert.deepEqual(await view(), [0, 0, 0], 'unpaid lamp preview was discarded');
     assert.deepEqual(await camera(), [0, 0, 1]);
-    await waitRepeat(); await hit('sign-yard'); await hit('spot-1'); await hit('sample11');
+    await waitRepeat(); await hit('sign-yard'); await hit('yard-object-1'); await hit('sample11');
     await waitRepeat(); await hit('wear-1-1');
     assert.deepEqual((await read()).yard.styles, bought.yard.styles);
     assert.equal((await read()).coins, bought.coins);
@@ -644,7 +676,7 @@ async function cottageLife({ page, read, drag, hit, camera }) {
 
 async function trialOnly({ page, hit, read }) {
     const before = await read();
-    await hit('sign-yard'); await hit('spot-2'); await hit('sample22');
+    await hit('sign-yard'); await hit('yard-object-2'); await hit('sample22');
     assert.equal(await page.evaluate(() => farm().album.worldDecor.last[1]), 2);
     const ids = await page.evaluate(() => farm().buttons.map(b => b.id));
     assert.equal(ids.some(id => /^(preview-style|buy-style|wear-)/.test(id)), false);
@@ -725,7 +757,7 @@ async function riverMeal({ page, capture, button, hit, go, drag, hold, release, 
         return [scene.plate.node.activeInHierarchy, scene.served, scene.toast >= 0];
     });
     await hit('meal-toast');
-    await page.waitForFunction(() => farm().album.small.hearts.some(h => h.activeInHierarchy));
+    await page.waitForFunction(() => farm().album.small.walkers.some(w => w.wave.activeInHierarchy));
     assert.deepEqual(await table(), [true, 3, true]);
     await hit('dinner-table');
     await page.evaluate(() => engine.game.emit(engine.Game.EVENT_HIDE));
@@ -809,7 +841,22 @@ async function enterPasture(page, drag) {
     await page.waitForFunction(() => farm().page === 'ranch' && farm().ranch.scene.ready, null, { timeout: 6500 });
     const ids = await page.evaluate(() => farm().buttons.map(b => b.id));
     assert.ok(!ids.some(id => id.startsWith('ranch-zone-')));
-    assert.equal(ids.filter(id => id.startsWith('ranch-pen-')).length, await page.evaluate(()=>2+farm().me.barn*2));
+    assert.ok(ids.includes('barn-small')&&ids.includes('barn-large'));
+    const owned=await page.evaluate(()=>(farm().me.ranch?.pens??[]).flatMap((p,i)=>p.owned?['ranch-pen-'+i]:[]));
+    assert.deepEqual(ids.filter(id => id.startsWith('ranch-pen-')).sort(),owned.sort());
+}
+async function overview(page,hit){
+    if(await page.evaluate(()=>farm().buttons.some(b=>b.id==='barn-home')))await hit('barn-home');
+}
+async function adoption(page,hit,slot){
+    await overview(page,hit);
+    await hit(['barn-small','barn-large'][slot%2]);
+    await hit('build-guest-'+slot);
+    await hit('market-animal-'+slot);
+}
+async function findWheat(hit){
+    await hit('ranch-bubble-5');
+    await hit('ranch-crop');await hit('ranch-ingredient');
 }
 
 async function crossBridge({ page, drag, hit, read, camera }) {
@@ -894,6 +941,8 @@ async function ranchPriceHit({ page, hit, read, drag, go, button }) {
     const owned = await read();
     assert.equal(owned.coins, before.coins - 65);
     await hit('ranch-pen-1');
+    await button('ranch-grass');
+    await hit('ranch-crop');await hit('ranch-ingredient');
     assert.deepEqual(await page.evaluate(() => [farm().page, farm().follow, farm().seed]), ['land', 'plant', 2]);
     assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'batch-sow')));
     await go(0);
@@ -919,11 +968,11 @@ async function ranchLocked({ page, hit, read }) {
 async function ranchReserved({ page, hit, go, read, drag }) {
     await enterPasture(page, drag);
     const first = await read();
-    await hit('ranch-pen-0');
+    await adoption(page,hit,0);
     await hit('ranch-cancel');
     assert.deepEqual(await read(),first);
     await page.evaluate(() => advance(400));
-    await hit('ranch-pen-0');
+    await hit('market-animal-0');
     await hit('ranch-confirm');
     const adopted = await read();
     assert.equal(adopted.coins, 64);
@@ -980,9 +1029,20 @@ async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
             const beforeFeed = await read();
             const [x,y] = await button('ranch-pen-1');
             await drag([x,y]);
-            await drag([x-28,y]); // a nearby second tap must not pay
             await button('ranch-confirm');
-            assert.deepEqual(await read(), beforeFeed);
+            const above=await page.evaluate(y=>{
+                const panel=farm().buttons.find(b=>b.id==='modal-body');
+                return y>panel.y+panel.h/2;
+            },y);
+            await drag([x-28,y]); // a nearby second tap must not pay
+            assert.deepEqual(await read(),beforeFeed);
+            // At the doorway the cow can be above the pop-up. Tapping outside dismisses it.
+            if(above){
+                await button('ranch-pen-1');
+                await next();await hit('ranch-pen-1');
+            }
+            await button('ranch-confirm');
+            await hit('ranch-crop');
         } else await hit('ranch-pen-0');
         await twice('ranch-confirm');
         await next();
@@ -993,7 +1053,7 @@ async function ranchTrade({ page, hit, read, button, hold, release, drag }) {
     assert.equal(fed.coins, 112 - 18 - 65);
     assert.ok(fed.ranch.pens.every(p => p.readyAt > epoch && !p.stock));
     await page.evaluate(() => advance(61000));
-    await hit('barn-home');
+    await overview(page,hit);
     await hit('tab0');
     await enterPasture(page, drag);
     await twice('ranch-pen-0');
@@ -1031,37 +1091,35 @@ async function ranchHills({ page, hit, read, button, hold, release, drag, captur
     assert.deepEqual(await read(), before);
     await enterPasture(page, drag);
     await page.waitForFunction(() => farm().ranch.scene.ready);
-    await hit('ranch-pen-3');
+    await adoption(page,hit,3);
     await hit('levels-close');
+    await hit('market-ranch');
     assert.deepEqual(await read(), before, 'no spending or save upgrade when inspecting a locked sheep');
     await hit('ranch-pen-0');
     assert.equal((await read()).ranch.collected, 8);
     for (const i of [2, 3]) {
         const previous = await read();
-        await hit('ranch-pen-' + i);
+        await adoption(page,hit,i);
         await hit('ranch-cancel');
         assert.deepEqual(await read(), previous);
         await page.evaluate(() => advance(400));
-        await hit('ranch-pen-' + i);
+        await hit('market-animal-' + i);
         await hit('ranch-confirm');
         await hit('barn-home');
         assert.equal((await read()).ranch.version, 2);
         assert.equal((await read()).coins, previous.coins - (i === 2 ? 95 : 160));
     }
-    const position = () => page.evaluate(() => farm().ranch.scene.sprites.filter(s=>s.node.parent.active).map(s => {
-        const a = s.node.parent;
-        return [a.position.x, a.position.y];
-    }));
+    const position = () => page.evaluate(() => farm().ranch.scene.animals.filter(a=>a.active).map(a=>[a.position.x,a.position.y]));
     await capture('ranch-starter');
     const start = await position();
     assert.equal(start.length,4);
-    await page.waitForFunction(start => farm().ranch.scene.sprites.filter(s=>s.node.parent.active).every((s, i) =>
-        Math.abs(s.node.parent.position.x - start[i][0]) > 6), start, { timeout: 9500 });
+    await page.waitForFunction(start => farm().ranch.scene.animals.slice(0,4).every((s, i) =>
+        Math.hypot(s.position.x-start[i][0],s.position.y-start[i][1])>6), start, { timeout: 12000 });
     for (const i of [2, 3]) {
-        // The whole lane is tappable. Check the walking sprite itself, independently of button centre.
+        // Project the current body from its moving scene node, independently of the hit rectangle.
         const [x, y, inside] = await page.evaluate(i => {
             const scene = farm().ranch.scene;
-            const a = scene.sprites[i].node.parent.position;
+            const a = scene.animals[i].position;
             const p = scene.camera.project(a.x, a.y + 31);
             const b = farm().buttons.find(b => b.id === 'ranch-pen-' + i);
             return [p.x, p.y, Math.abs(b.x - p.x) <= b.w/2 && Math.abs(b.y - p.y) <= b.h/2];
@@ -1070,7 +1128,7 @@ async function ranchHills({ page, hit, read, button, hold, release, drag, captur
         await hold([x, y]);
         const still = await position();
         await page.waitForTimeout(175);
-        assert.deepEqual(await position(), still, 'stop walking under the finger');
+        assert.deepEqual((await position())[i], still[i], 'the pressed animal stops under the finger');
         await release();
         await hit('ranch-confirm');
     }
@@ -1078,7 +1136,7 @@ async function ranchHills({ page, hit, read, button, hold, release, drag, captur
     await page.evaluate(() => advance(301000));
     await hit('tab0');
     await enterPasture(page, drag);
-    await button('ranch-pen-2'); // all four houses stay on this same screen
+    await button('ranch-pen-2'); // all four residents stay on this same screen
     await hit('tab2');
     await hit('stock-products');
     await hit('stock-barn');
@@ -1099,7 +1157,10 @@ async function ranchMenu({ page, hit, read, button, capture }) {
     assert.equal((await read()).yard.pick, 2);
     await capture('ranch-tasks-meal');
     await hit('meal-product-0');
+    // The focused hen can stand under the ingredient row. Let the 318 ms repeat guard expire.
+    await page.waitForTimeout(340);
     await hit('ranch-pen-0');
+    assert.equal((await read()).ranch.pens[0].stock,1,'one egg is collected before returning to the shelf');
     await button('ranch-meal');
     await hit('tab2');
     await hit('stock-products');
@@ -1204,6 +1265,9 @@ async function yardAmbience({ page, hit, read, drag }) {
     await hit('sign-yard');
     await waitForMix();
     assert.deepEqual(await state(),[true,true,true,false]);
+    await hit('yard-back');
+    await drag([0,-185],[0,80]);
+    await waitForMix();
     await hit('settings'); await hit('audio-music');
     assert.deepEqual(await state(),[true,false,true,false]);
     await hit('audio-effects');
@@ -1215,7 +1279,6 @@ async function yardAmbience({ page, hit, read, drag }) {
     assert.deepEqual((await state()).slice(1),[false,false,false]);
     await page.evaluate(() => engine.game.emit(engine.Game.EVENT_SHOW));
     await waitForMix();
-    await hit('yard-view');
     assert.deepEqual(await state(),[true,true,true,false]);
     await hit('lens-reset');
     await page.waitForFunction(() => !farm().audio.yardTheme.mix && !farm().audio.yardWater.mix);
@@ -1335,12 +1398,13 @@ async function strawberry({ page, read, hit, button, go, drag, capture }) {
     await hit('task-tab-herd');
     await capture('05-guide');
     await hit('task-adopt');
-    await button('ranch-pen-0');
+    await hit('build-guest-0');
+    await button('market-animal-0');
     assert.equal(await page.evaluate(()=>farm().ranch.marketFirst),0);
-    await hit('ranch-pen-0');await button('ranch-confirm');await hit('ranch-cancel');await later();
+    await hit('market-animal-0');await button('ranch-confirm');await hit('ranch-cancel');await later();
     assert.deepEqual(await read(),open);
     await capture('06-first');
-    await hit('ranch-pen-0');
+    await hit('market-animal-0');
     await capture('07-confirm');
     assert.deepEqual(await read(),open);
     await hit('ranch-confirm');
@@ -1451,15 +1515,15 @@ async function chooseGoat(hit,page,button){
 async function hillTrip({page,read,hit,button,go,drag,capture}){
     const before=await read(),later=()=>pauseTap(page);
     await enterPasture(page,drag);await capture('20-valley');
-    const arrow=await button('barn-zoom-5');
+    const arrow=await button('barn-large');
     await drag(arrow,[arrow[0]-90,arrow[1]],arrow);
-    await hit('barn-zoom-5');await capture('21-hills');
-    await hit('ranch-pen-5');await capture('22-adopt');
+    await hit('barn-large');await capture('21-hills');
+    await hit('build-guest-5');await hit('market-animal-5');await capture('22-adopt');
     assert.ok(await page.evaluate(()=>farm().ranch.scene.badges.some(sp=>sp.node.active&&sp.node.name==='FarmPortrait')),
         'actor preview is present');
     await hit('ranch-cancel');
     assert.deepEqual(await read(),before);
-    await later();await hit('ranch-pen-5');await hit('ranch-confirm');
+    await later();await hit('market-animal-5');await hit('ranch-confirm');
     const after=await read();
     assert.equal(after.coins,before.coins-340);
     assert.deepEqual(after.ranch.pens.slice(0,4),before.ranch.pens);
@@ -1467,12 +1531,14 @@ async function hillTrip({page,read,hit,button,go,drag,capture}){
     assert.equal(after.ranch.pens[5].owned,true);
     assert.deepEqual(after.tasks.daily,before.tasks.daily);
     await capture('23-hungry');
-    await hit('ranch-pen-5');await capture('24-find-wheat');await button('return-animal-5');
+    await findWheat(hit);await capture('24-find-wheat');await button('return-animal-5');
     await go(0);await button('market-confirm-refill');await capture('25-refill');
     await hit('market-cancel');await hit('return-animal-5');
     assert.deepEqual(await read(),after);
     await chooseGoat(hit,page,button);
     await capture('26-goat-task');await hit('task-herd');
+    assert.equal(await page.evaluate(()=>farm().page),'ranch','grass is available, so task navigation must stay at the animal');
+    await findWheat(hit);
     await button('return-animal-5');await capture('27-task-field');
     await go(1);await hit('market-confirm-refill');
     const paid=await read();
@@ -1481,12 +1547,12 @@ async function hillTrip({page,read,hit,button,go,drag,capture}){
     await capture('28-young');await hit('return-animal-5');
     await hit('sign-tasks');
     assert.equal(await page.evaluate(()=>farm().taskView.animal),5);
-    await hit('task-herd');assert.equal(await page.evaluate(()=>farm().slot),1);
+    await hit('task-herd');await findWheat(hit);assert.equal(await page.evaluate(()=>farm().slot),1);
     await page.evaluate(()=>advance(1201000));await later();await page.waitForTimeout(1030);await capture('29-grain');
     const planted=(await read()).plots[1];
     const grain=4-Number(!!planted.trouble)-planted.taken.length;
     await go(1);assert.equal((await read()).stock[6],grain);
-    await hit('return-animal-5');await hit('ranch-pen-5');
+    await hit('return-animal-5');await hit('ranch-bubble-5');await hit('ranch-crop');
     await capture('30-feed');await button('ranch-confirm');
     assert.equal((await read()).stock[6],grain);
     const confirm=await button('ranch-confirm');await drag(confirm);await drag(confirm);
@@ -1510,14 +1576,14 @@ async function hillRestart({page,read,hit,button,drag,capture}){
     await page.evaluate(()=>advance(721000));
     await page.waitForFunction(()=>farm().ranch.scene.states[5]===2,null,{timeout:4500});
     await capture('34-milk');
-    const take=await button('ranch-pen-5');await drag(take);await drag(take);await capture('35-milk-xp');
+    const take=await button('ranch-bubble-5');await drag(take);await drag(take);await capture('35-milk-xp');
     const milk=await read();assert.equal(milk.ranch.pens[5].stock,1);
     assert.equal(milk.ranch.collected,old.ranch.collected+1);
     assert.equal(milk.tasks.herd.goat.collectAnimal.count,1);
     await chooseGoat(hit,page,button);await hit('task-herd');
     const claimed=await read();assert.equal(claimed.tasks.bonusXp,2);
     assert.equal(claimed.coins,milk.coins+5);
-    await hit('tasks-back');await hit('barn-home');await hit('ranch-pen-4');await hit('ranch-confirm');
+    await hit('tasks-back');await adoption(page,hit,4);await hit('ranch-confirm');
     await pauseTap(page);await hit('ranch-pen-4');await hit('ranch-confirm');
     await page.evaluate(()=>advance(481000));
     await page.waitForFunction(()=>farm().ranch.scene.states[4]===2,null,{timeout:4500});
@@ -1576,15 +1642,17 @@ async function gateToHoney({page,read,hit,go,drag,capture}){
     await pauseTap(page);await go(1);
     assert.equal((await read()).stock[8],4);
     await enterPasture(page,drag);
-    await hit('ranch-pen-0');await hit('ranch-confirm');
+    await adoption(page,hit,0);await hit('ranch-confirm');
     const starter=await read();
     assert.equal(starter.coins,initial.coins-18);
     const build=async tier=>{
         const before=await read();
-        await hit('barn-build');await capture('81-plan-'+tier);await hit('build-confirm');
+        await overview(page,hit);
+        await hit('barn-small');await capture('81-plan-'+tier);await hit('build-confirm');
         const after=await read();
-        assert.equal(after.barn,tier);
-        assert.equal(after.coins,before.coins);
+        assert.equal(after.houses.small,tier);
+        assert.equal(after.houses.large,1);
+        assert.equal(after.coins,before.coins-[0,0,40,100,180][tier]);
         assert.deepEqual(after.ranch,before.ranch);
         await page.waitForFunction(()=>farm().ranch.scene.growth<=0);
         await capture('82-done-'+tier);
@@ -1595,11 +1663,12 @@ async function gateToHoney({page,read,hit,go,drag,capture}){
         await page.waitForFunction(()=>farm().ranch.scene.states[0]===2,null,{timeout:3500});
         await hit('ranch-pen-0');
         assert.equal((await read()).ranch.pens[0].stock,i);
-        if(i===15){await hit('barn-home');await build(2);}
+        if(i===3)await build(2);
+        if(i===15)await build(3);
     }
     assert.equal((await read()).stock[0],initial.stock[0]-35);
-    await build(3);
-    await hit('ranch-pen-6');await hit('ranch-confirm');
+    await build(4);
+    await hit('build-shop');await hit('market-animal-6');await hit('ranch-confirm');
     await pauseTap(page);await hit('ranch-pen-6');await hit('ranch-confirm');
     await page.evaluate(()=>advance(1081000));
     await page.waitForFunction(()=>farm().ranch.scene.states[6]===2);
@@ -1607,7 +1676,7 @@ async function gateToHoney({page,read,hit,go,drag,capture}){
     await hit('ranch-pen-6');await capture('84-first-honey');
     const end=await read();
     assert.equal(end.stock[8],3);assert.equal(end.ranch.pens[6].stock,1);
-    assert.equal(end.coins,starter.coins-450);
+    assert.equal(end.coins,starter.coins-320-450);
     assert.equal(end.ranch.collected,36);
     assert.equal(end.tasks.herd.bee.collectAnimal.count,1);
     assert.deepEqual(end.tasks.daily.map(t=>t.key),initial.tasks.daily.map(t=>t.key));
@@ -1639,20 +1708,26 @@ async function barnBuild({page,read,drag,hit,button,capture}){
     await capture('61-stables');
     const raw=()=>page.evaluate(k=>localStorage.getItem(k),key);
     const first=await raw();
-    await hit('barn-build');await capture('62-plan');
-    await hit('build-close');assert.equal(await raw(),first);
-    await pauseTap(page);await hit('barn-build');
-    const confirm=await button('build-confirm');
-    await drag(confirm);await drag(confirm);
-    const built=await read();
-    assert.equal(built.barn,3);assert.equal(built.coins,before.coins);
-    assert.deepEqual(built.ranch,before.ranch);
-    assert.deepEqual(built.tasks.daily,before.tasks.daily);
-    await page.waitForFunction(()=>farm().ranch.scene.growth<=0);
+    await hit('barn-small');await capture('62-plan');
+    await hit('barn-home');assert.equal(await raw(),first);
+    const expand=async(house,tier,fee)=>{
+        await pauseTap(page);await hit('barn-'+house);
+        const prior=await read(),confirm=await button('build-confirm');
+        await drag(confirm);await drag(confirm);
+        const built=await read();
+        assert.equal(built.houses[house],tier);
+        const other=house==='small'?'large':'small';
+        assert.equal(built.houses[other],prior.houses[other]);
+        assert.equal(built.coins,prior.coins-fee);
+        assert.deepEqual(built.ranch,prior.ranch);
+        assert.deepEqual(built.tasks.daily,prior.tasks.daily);
+        await page.waitForFunction(()=>farm().ranch.scene.growth<=0);
+    };
+    await expand('small',3,100);await expand('small',4,180);
     await pauseTap(page);await capture('63-barn');
-    await hit('ranch-pen-6');await capture('64-bee');
+    await hit('build-shop');await hit('market-animal-6');await capture('64-bee');
     await hit('ranch-confirm');await button('barn-home');
-    assert.equal((await read()).coins,before.coins-450);
+    assert.equal((await read()).coins,before.coins-280-450);
     await pauseTap(page);
     const pen=await button('ranch-pen-6');
     await drag(pen,[pen[0]+72,pen[1]-38]);
@@ -1670,10 +1745,13 @@ async function barnBuild({page,read,drag,hit,button,capture}){
     const picked=await read();
     assert.equal(picked.ranch.pens[6].stock,1);
     assert.equal(picked.ranch.collected,start.ranch.collected+1);
-    await hit('barn-home');await hit('ranch-pen-7');await hit('ranch-confirm');
-    await pauseTap(page);await hit('ranch-pen-7');await hit('ranch-confirm');
-    assert.equal((await read()).stock[6],start.stock[6]-1);
-    await pauseTap(page);await hit('barn-home');
+    await hit('barn-home');
+    await expand('large',3,140);await expand('large',4,250);
+    await hit('build-shop');await hit('market-animal-7');await hit('ranch-confirm');
+    await pauseTap(page);await hit('ranch-pen-7');await hit('ranch-grass');await hit('ranch-confirm');
+    assert.equal((await read()).stock[6],start.stock[6]);
+    assert.equal((await read()).houses.grass,start.houses.grass-1);
+    await pauseTap(page);await overview(page,hit);
     await page.evaluate(()=>advance(1501000));
     await page.waitForFunction(()=>farm().ranch.scene.states[7]===2);
     await capture('67-meadow');
@@ -1713,8 +1791,8 @@ async function hillCrowd({page,read,hit,button,drag,go,capture}){
     const nodes=()=>page.evaluate(()=>farm().ranch.scene.root.children.length);
     const initial=await nodes();
     for(let i=0;i<5;i++){
-        await pauseTap(page);await hit('barn-zoom-5');await button('ranch-pen-5');
-        assert.ok(await page.evaluate(()=>farm().ranch.scene.sprites[5].node.parent.active&&farm().ranch.scene.camera.zoom>1));
+        await pauseTap(page);await hit('barn-large');await hit('build-guest-5');await button('ranch-pen-5');
+        assert.ok(await page.evaluate(()=>farm().ranch.scene.animals[5].active&&farm().ranch.scene.camera.zoom>1));
         await pauseTap(page);await hit('barn-home');await button('ranch-pen-0');
         assert.equal(await nodes(),initial);
     }
@@ -1725,9 +1803,9 @@ async function hillCrowd({page,read,hit,button,drag,go,capture}){
 }
 async function hillLock({page,read,hit,button,drag,capture}){
     const before=await read();await enterPasture(page,drag);
-    if(before.level<5){await hit('barn-build');await capture('49-gate');await hit('build-close');}
+    if(before.level<5){await hit('barn-small');await capture('49-gate');await button('build-levels');await hit('barn-home');}
     else{
-        await hit('ranch-pen-5');await capture('49-gate');await button('ranch-warehouse');
+        await adoption(page,hit,5);await capture('49-gate');await button('ranch-warehouse');
         assert.equal(await page.evaluate(()=>farm().buttons.some(b=>b.id==='ranch-confirm')),false);
         await hit('ranch-cancel');
     }

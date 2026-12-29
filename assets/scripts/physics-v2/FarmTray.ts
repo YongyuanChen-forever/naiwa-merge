@@ -3,7 +3,7 @@ import {cropIcon} from './FarmCrops';
 import {taskSign} from './FarmTasks';
 import {dot,lensArt} from './FarmArt';
 import {productArt} from './FarmAnimalArt';
-import {nextXp,CROPS,LIVESTOCK,husbandry,ranchOpen,areaLevel,areaCost,MAX_FIELDS} from './FarmCore';
+import {nextXp,CROPS,LIVESTOCK,husbandry,ranchOpen,houseOf,barnStep,areaLevel,areaCost,MAX_FIELDS} from './FarmCore';
 import {toolArt} from './FarmTools';
 import type {FarmUI} from './FarmUI';
 
@@ -95,7 +95,7 @@ export function levelsCard(ui:FarmUI,close:()=>void){
             // Upcoming unlocks come first. Existing species remain recognizable
             // after their requirements have been met.
             const offered=LIVESTOCK.filter(a=>a.herd>1);
-            const locked=offered.filter(a=>a.herd>herd.level||a.level>f.level);
+            const locked=offered.filter(a=>a.herd>herd.level||a.level>f.level||f.houses[houseOf(a.slot)]<barnStep(a.slot));
             const eligible=offered.filter(a=>!locked.includes(a));
             const choices=[...locked,...eligible.slice(-2)].slice(0,2);
             choices.forEach((a,k)=>{
@@ -103,7 +103,8 @@ export function levelsCard(ui:FarmUI,close:()=>void){
                 productArt(g,x-52,y-49,a.slot,33);
                 const open=!locked.includes(a);
                 word(a.name+(open?' · 已解锁':''),x+16,y-(open?49:35),113,16,wood);
-                if(!open)word('种植 '+a.level+'  畜牧 '+a.herd,x+16,y-58,115,15,green);
+                if(!open)word(a.herd>herd.level||a.level>f.level?'种植 '+a.level+'  畜牧 '+a.herd:
+                    (houseOf(a.slot)==='small'?'小舍':'大舍')+' '+barnStep(a.slot)+' 级',x+16,y-58,115,15,green);
             });
         }
     }

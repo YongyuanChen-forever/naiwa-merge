@@ -1,3 +1,5 @@
+import {baseHouses,barnStep,canGraze,grassCap,grassState,GRASS_INTERVAL,houseOf,upgradeCost,type House,type Houses,type Ration} from './FarmSupply';
+export {barnStep,canGraze,grassState,GRASS_INTERVAL,houseOf,upgradeCost,type House,type Ration} from './FarmSupply';
 import {newTicket,validTicket,validMenu,lockMenu,canSwitch,mealSafe,PICNIC,dayOf,issue,order,sharedPicnic,mealSources,dailyMenu,reservedMeal,reservedStock,emptyPen,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
 export {canSwitch,guestNeed,mealSafe,PICNIC,dayOf,order,sharedPicnic,dailyMenu,reservedStock,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
 // Shared, server-clocked rules. Callers commit a snapshot only after the entire action succeeds.
@@ -38,19 +40,20 @@ export interface Farm {
     dogUntil:number; bags:number; day:number; orders:number; log:string[]; picked:number; visits:number;
     ticket?:Ticket;picnic?:number; // Both absent on 1.1.4 and earlier farms.
     yard?:Yard; // Added on a successful write, never by reading an older save.
-    barn?:number; // Unset on 1.1.17 and older snapshots.
+    houses:Houses;
     ranch?:Ranch; // The first adoption creates the ranch in the same transaction as payment.
     seedId?:number;
     tasks?:TaskProgress; // Older saves start with no credit from previous harvests or log text.
 }
 export interface Action {
     type:string;slot?:number;crop?:number;
+    house?:House;from?:number;to?:number;ration?:Ration;
     qty?:number;cost?:number; // Confirmed quantity and total price, never a unit-price override.
     forSow?:boolean; // Restock exactly the shortfall without sowing.
     quote?:string; // State when the player was shown the transaction.
 }
 export function makeFarm(now:number):Farm {
-    return {barn:1,level:1,xp:0,coins:40,seedId:now>>>0,seeds:CROPS.map(c=>c.starter),stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
+    return {houses:baseHouses(),level:1,xp:0,coins:40,seedId:now>>>0,seeds:CROPS.map(c=>c.starter),stock:CROPS.map(()=>0),plots:Array(INITIAL_FIELDS).fill(null),
         dogUntil:0,bags:2,day:-1,orders:0,log:[],picked:0,visits:0,ticket:issue(0,1),picnic:0};
 }
 export function cropAt(f:Farm,i:number,now:number,slot:number):Plant {
@@ -214,31 +217,73 @@ export function validRanch(f:Farm){
     // Pre-1.1.14 stock may exceed the recorded collections. Never infer XP from stock or sales.
     return (starter||firstAllowed)&&expanded===(r.version===2)&&minActions+2*Math.max(stock,r.collected??0)<=r.revision;
 }
-// The sequence prevents an old tap from matching a later cycle with identical balances.
-export const barnStep=(i:number)=>Math.min(3,LIVESTOCK[i].zone+1);
-export function barnLimit(f:Farm){
+export function barnLimit(f:Farm,h:House){
     if(!ranchOpen(f))return 1;
     const herd=husbandry(f).level;
-    return LIVESTOCK.reduce((top,a)=>a.level<=f.level&&a.herd<=herd?Math.max(top,barnStep(a.slot)):top,1);
+    return LIVESTOCK.reduce((top,a)=>houseOf(a.slot)===h&&a.level<=f.level&&a.herd<=herd?
+        Math.max(top,barnStep(a.slot)):top,1);
 }
-export function migrateBarn(f:Farm){
-    // Grandfather the old hillside entitlement, including eligible players who had not yet adopted.
-    let built=f.barn??Math.min(2,barnLimit(f));
-    f.ranch?.pens.forEach((p,i)=>{if(p.owned||p.readyAt||p.stock)built=Math.max(built,barnStep(i));});
-    f.barn=built;
+export function validHouses(f:Farm){
+    const h=f.houses;
+    if(!h||h.version!==1||![h.small,h.large,h.grass,h.nextAt,h.at,h.revision].every(n=>Number.isSafeInteger(n)&&n>=0)||
+        h.small<1||h.small>4||h.large<1||h.large>4||h.grass>grassCap(h.large))return false;
+    if(h.grass===grassCap(h.large)?h.nextAt!==0:h.nextAt<=h.at||h.nextAt-h.at>GRASS_INTERVAL)return false;
+    if(!ranchOpen(f)&&(h.small!==1||h.large!==1||h.grass!==2||h.revision||h.at))return false;
+    return !f.ranch||f.ranch.pens.every((p,i)=>!p.owned||h[houseOf(i)]>=barnStep(i));
 }
-export function ranchQuote(f:Farm,i:number,now:number){
+// Called only for a validated, pre-120 wire format. Never infer a free upgrade on a current save.
+export function migrateBarn(f:Farm,old:number|undefined,now:number){
+    const h=f.houses=baseHouses();
+    if(!ranchOpen(f))return;
+    // 1.1.17 granted the entire hillside when either resident first became eligible.
+    const hill=old===undefined&&(['small','large'] as const).some(k=>barnLimit(f,k)>=3);
+    h.small=h.large=old===undefined?(hill?3:2):old+1;
+    f.ranch?.pens.forEach((p,i)=>{
+        if(p.owned||p.readyAt||p.stock)h[houseOf(i)]=Math.max(h[houseOf(i)],barnStep(i));
+    });
+    h.at=Math.max(now,f.ranch?.at??0);
+    h.nextAt=h.at+GRASS_INTERVAL;
+}
+export function upgradeAction(f:Farm,house:House):Action{
+    const h=f.houses,from=h[house],to=from+1,cost=upgradeCost(house,to);
+    const quote=JSON.stringify([house,from,to,cost,f.coins,f.level,husbandry(f).level,h.revision,f.ranch?.revision??0]);
+    return {type:'upgradeHouse',house,from,to,cost,quote};
+}
+function checkPasture(f:Farm,now:number){
+    requireRule(validRanch(f)&&validHouses(f),'牧场存档异常');
+    requireRule(now>=Math.max(f.ranch?.at??0,f.houses.at)&&dayOf(now)>=taskDate(f),'请校准设备时间');
+    requireRule(ranchOpen(f),'收完草莓开放');
+}
+function upgradeHouse(f:Farm,a:Action,now:number){
+    checkPasture(f,now);
+    const h=f.houses,k=a.house;
+    requireRule(k==='small'||k==='large','请选择房舍');
+    const expected=upgradeAction(f,k),to=h[k]+1;
+    requireRule(to<=4&&a.quote===expected.quote&&a.from===h[k]&&a.to===to&&a.cost===expected.cost,'房舍报价已更新');
+    requireRule(to<=barnLimit(f,k),'种植或畜牧等级不足');
+    const cost=upgradeCost(k,to);
+    requireRule(cost>0&&f.coins>=cost,'金币不足，去仓库出售收成');
+    requireRule(Number.isSafeInteger(h.revision+1),'牧场记录已满');
+    // Settle elapsed time at the OLD cap. Start a fresh interval only if previously full.
+    const grass=grassState(f,now);
+    const next=grass.nextAt||(k==='large'?now+GRASS_INTERVAL:0);
+    requireRule(Number.isSafeInteger(next),'请校准设备时间');
+    f.coins-=cost;h[k]=to;h.revision++;h.at=now;h.grass=grass.count;h.nextAt=next;
+    return note(f,(k==='large'?'大':'小')+'动物舍 '+to+' 级，金币 -'+cost);
+}
+// Quotes bind the selected ration, available grass, reservations and both transaction sequences.
+export function ranchQuote(f:Farm,i:number,now:number,ration:Ration='crop'){
     const p=penOf(f,i);
-    return JSON.stringify([i,f.barn??1,f.ranch?.revision??0,p.owned,p.readyAt,p.stock,reservedProduct(f,i,now),
+    return JSON.stringify([i,f.houses.revision,f.houses[houseOf(i)],ration,ration==='grass'?grassState(f,now):null,
+        f.ranch?.revision??0,p.owned,p.readyAt,p.stock,reservedProduct(f,i,now),
         f.coins,f.level,f.ranch?.collected??0,husbandry(f).level,ranchOpen(f),saleQuote(f,now)]);
 }
 function ranchAction(f:Farm,a:Action,i:number,now:number){
     const spec=LIVESTOCK[i];
     requireRule(Number.isInteger(i)&&spec,'请选择牧场动物');
-    requireRule(validRanch(f),'牧场存档异常');
-    requireRule(now>=(f.ranch?.at??0)&&dayOf(now)>=Math.max(f.day,f.yard?.day??-1),'请校准设备时间');
-    requireRule(a.quote===ranchQuote(f,i,now),'牧场或库存已更新，请重新确认');
-    requireRule(ranchOpen(f),'收完草莓开放');
+    checkPasture(f,now);
+    requireRule(a.ration===undefined||a.type==='feedAnimal'&&(a.ration==='crop'||a.ration==='grass'),'请选择口粮');
+    requireRule(a.quote===ranchQuote(f,i,now,a.ration),'牧场或库存已更新，请重新确认');
     requireRule(f.level>=spec.level,'种植 '+spec.level+' 级解锁');
     requireRule(husbandry(f).level>=spec.herd,'畜牧 '+spec.herd+' 级解锁');
     const r:Ranch=f.ranch??{version:1,revision:0,at:now,pens:Array.from({length:STARTER_PENS},emptyPen)};
@@ -247,7 +292,7 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
     let msg:string;
     if(a.type==='adopt'){
         requireRule(!p?.owned,'已有'+spec.name);
-        requireRule((f.barn??1)>=barnStep(i),'请先免费扩建牧舍');
+        requireRule(f.houses[houseOf(i)]>=barnStep(i),'请先扩建'+(houseOf(i)==='small'?'小':'大')+'动物舍');
         requireRule(a.cost===spec.cost&&(a.qty===undefined||a.qty===1),'价格已更新，请重新确认');
         requireRule(f.coins>=spec.cost,'金币不足，去仓库出售收成');
         if(i>=r.pens.length){
@@ -262,11 +307,20 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
         if(a.type==='feedAnimal'){
             requireRule(!p.readyAt,p.readyAt<=now?'请先收取'+spec.product:spec.name+'已经吃饱了');
             requireRule(a.qty===1,'每次投喂 1 份');
-            requireRule(spareFeed(f,i,now)>0,'没有多余的'+CROPS[spec.feed].name);
             const readyAt=now+spec.time*1000;
             requireRule(Number.isSafeInteger(readyAt),'请校准设备时间');
-            f.stock[spec.feed]--;p.readyAt=readyAt;
-            msg=spec.id==='bee'?'已摆花，蜜蜂开始采蜜':'喂了'+spec.name+'，'+CROPS[spec.feed].name+' -1';
+            if(a.ration==='grass'){
+                requireRule(canGraze(f,i,now),'没有可用牧草');
+                const h=f.houses,grass=grassState(f,now),next=grass.nextAt||now+GRASS_INTERVAL;
+                requireRule(Number.isSafeInteger(next)&&Number.isSafeInteger(h.revision+1),'牧场记录已满');
+                h.grass=grass.count-1;h.nextAt=next;h.at=now;h.revision++;
+                msg=spec.name+'吃草，牧草 -1';
+            }else{
+                requireRule(spareFeed(f,i,now)>0,'没有多余的'+CROPS[spec.feed].name);
+                f.stock[spec.feed]--;
+                msg=spec.id==='bee'?'已摆花，蜜蜂开始采蜜':'喂了'+spec.name+'，'+CROPS[spec.feed].name+' -1';
+            }
+            p.readyAt=readyAt;
         }else if(a.type==='collectAnimal'){
             requireRule(p.readyAt>0&&now>=p.readyAt,'还没有可收取的'+spec.product);
             // A single feeding produces exactly one item, however long the player was away.
@@ -390,12 +444,7 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
     };
     if(visitor)requireRule(['steal','water','weed','bug'].includes(a.type),'只能帮忙或摘菜');
     switch(a.type){
-        case 'expandBarn':{
-            const level=barnLimit(f);
-            requireRule(a.slot===level&&level>(f.barn??1)&&a.cost===0,'牧舍状态已更新');
-            f.barn=level;
-            return note(f,level===3?'花廊与高棚建好了':'木廊与草窝建好了');
-        }
+        case 'upgradeHouse':return upgradeHouse(f,a,now);
         case 'enterTasks':return '';
         case 'viewStorage':case 'viewField':taskStep(self,a.type,-1,now);return '';
         case 'claimGrowth':case 'claimHerd':case 'claimDaily':return note(f,claimTask(f,a,now,earn));

@@ -60,6 +60,7 @@ before(async()=>{
     for(const variant of Object.keys(variants)){
         const load=name=>import(prefix+'Farm'+name+'.ts?test_catalog='+variant);
         games[variant]={...await load('Core'),...await load('Book'),...await load('Supply')};
+        if(variant==='season2')games[variant].residents[animalId(8)]=['large',4];
     }
 });
 after(()=>hooks.deregister());
@@ -90,11 +91,11 @@ function port(raw){
     return {
         raw,writes:0,
         read(key){
-            if(/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key))return this[key];
+            if(/^naiwa\.garden\.local:(before|damaged)-(?:11[89]|120)$/.test(key))return this[key];
             assert.equal(key,'naiwa.garden.local:save');return this.raw;
         },
         write(key,bytes){
-            if(/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)){this[key]=bytes;return true;}
+            if(/^naiwa\.garden\.local:(before|damaged)-(?:11[89]|120)$/.test(key)){this[key]=bytes;return true;}
             assert.equal(key,'naiwa.garden.local:save');this.writes++;this.raw=bytes;return true;
         },
     };
@@ -103,7 +104,7 @@ function port(raw){
 // Login and harvest have both already been claimed. Water is done and unpaid.
 function oldSave(id,count,slots=4,gathered=0){
     const g=games.legacy,v=new g.FarmBook(port(),T).data,f=v.self;
-    for(const farm of [f,...v.homes]){delete farm.seedId;delete farm.barn;}
+    for(const farm of [f,...v.homes]){delete farm.seedId;delete farm.houses;}
     const day=g.dayOf(T);
     Object.assign(f,{
         coins:5000,level:7,xp:0,picked:300,orders:7,picnic:3,
@@ -113,7 +114,7 @@ function oldSave(id,count,slots=4,gathered=0){
         ranch:{version:slots===2?1:2,at:T,collected:14,revision:42,
             pens:Array.from({length:slots},(_,i)=>({owned:true,stock:i+1,readyAt:i===0?T+30000:0}))},
     });
-    assert.ok(g.validFarm(f));
+    assert.ok(g.validFarm({...f,houses:{...g.baseHouses(),large:2,small:2,grass:3}}));
     return port(JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:1,
         revision:12,appliedKeys:[],data:v}));
 }
@@ -181,7 +182,7 @@ test('first 60 historic task IDs retain their crop, phase, quantity and payout w
             const added=Array(g.CROPS.length-6).fill(0);
             assert.deepEqual(s.f.stock,[...old.stock,...added]);
             assert.deepEqual(s.f.seeds,[...old.seeds,...added]);
-            const original=games.legacy.farmTasks(old,T).main;
+            const original=session(games.legacy,port(p.raw)).tasks.main;
             assert.equal(original.goal,goal);
             assert.equal(original.kind,harvest?'harvest':'plant');
             assert.equal(original.crop,crop);
@@ -258,6 +259,7 @@ test('ordinary tickets, picnic requirements and all old meal rotations ignore th
             const next=structuredClone(f);
             while(next.stock.length<hill.CROPS.length){next.stock.push(0);next.seeds.push(0);}
             if(level>=6&&bits){
+                Object.assign(next.houses,{large:3,small:3,grass:4});
                 next.ranch.version=2;
                 next.ranch.pens.push(hill.emptyPen(),hill.emptyPen(),{...hill.emptyPen(),owned:true},
                     {owned:true,stock:2,readyAt:0});
@@ -319,7 +321,7 @@ test('partial seven-crop and five-pen archives retain their seventh stock and le
     p.raw=JSON.stringify(saved);
     const s=session(games.hill,p);
     assert.deepEqual(s.f.stock,[...f.stock,0]);
-    assert.equal(s.f.barn,2);
+    assert.deepEqual([s.f.houses.small,s.f.houses.large],[3,3]);
     assert.deepEqual(s.f.seeds,[...f.seeds,0]);
     assert.deepEqual(s.f.ranch,f.ranch);
     assert.deepEqual(s.game.penOf(s.f,5),s.game.emptyPen());
@@ -395,8 +397,9 @@ test('real 12/8 → future 14/9 keeps tours pinned, unlocks pens on XP and prese
     const s=session(games.live,p),g=s.game;
     assert.equal(g.husbandry(s.f).level,7);
     const unlocked=id=>g.availableUnlocks(s.f).some(u=>u.id===id);
-    assert.ok(unlocked('bee')&&!unlocked('alpaca'));
-    assert.equal(s.f.barn,2);
+    assert.ok(!unlocked('bee')&&!unlocked('alpaca'));
+    assert.equal(g.barnLimit(s.f,'small'),4);
+    assert.deepEqual([s.f.houses.small,s.f.houses.large],[3,3]);
     const old=p.raw;
     assert.match(s.book.play(s.ranch('adopt',7),T),/畜牧 8 级/);
     assert.equal(p.raw,old);
@@ -408,12 +411,13 @@ test('real 12/8 → future 14/9 keeps tours pinned, unlocks pens on XP and prese
     assert.equal(s.now,s.f.ranch.pens[0].readyAt);
     s.play(s.ranch('collectAnimal',0));
     assert.equal(g.husbandry(s.f).level,8);
-    assert.ok(unlocked('alpaca'));
+    assert.ok(!unlocked('alpaca'));
     const before=structuredClone(s.f.ranch.pens);
     const money=s.f.coins;
-    s.play({type:'expandBarn',slot:3,cost:0});
+    s.play(g.upgradeAction(s.f,'large'));
+    assert.ok(unlocked('alpaca')&&!unlocked('bee'));
     s.play(s.ranch('adopt',7));
-    assert.equal(s.f.coins,money-620);
+    assert.equal(s.f.coins,money-250-620);
     assert.deepEqual(s.f.ranch.pens.slice(0,4),before);
     assert.equal(s.f.ranch.pens.length,8);
     assert.equal(g.penOf(s.f,7).owned,true);

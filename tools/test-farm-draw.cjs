@@ -11,6 +11,7 @@ registerHooks({resolve(id, context, next) {
 }});
 const src = resolve(__dirname,'../assets/scripts/physics-v2');
 const { act, validTasks, farmTasks, dayOf, ranchQuote, diamonds, CROPS, LIVESTOCK, makeFarm, cropAt, penOf, spareFeed, reservedStock, validRanch } = require(resolve(src,'FarmCore.ts'));
+const { residents } = require(resolve(src,'FarmSupply.ts'));
 const { DAILY_GEMS } = require(resolve(src,'FarmCatalog.ts'));
 const { drawDaily, dailyKey, validPick } = require(resolve(src,'FarmDaily.ts'));
 const T = Date.UTC(2026,0,1,4), DAY = 86400000, MIDNIGHT = Date.UTC(2026,0,1,16);
@@ -31,7 +32,8 @@ function village(now,owned = names) {
         const version = owned.some(id => animal(id)>1)?2:1;
         const hill = owned.some(id => animal(id)>3);
         const full = owned.some(id => animal(id)>5);
-        f.barn = full?3:hill?2:1;
+        const tier = full?4:hill?3:2;
+        Object.assign(f.houses,{small:tier,large:tier,grass:full?6:hill?4:3});
         f.ranch = {version,at:now,revision:full?160:100,collected:full?63:hill?24:8,
             pens:LIVESTOCK.slice(0,version===1?2:full?8:hill?6:4).map(a=>({owned:owned.includes(a.id),readyAt:0,stock:0}))};
     }
@@ -335,6 +337,7 @@ test('a temporary 14-crop / 9-animal catalog reaches extra targets and keeps an 
         const crop=CROPS.length-1;
         while(LIVESTOCK.length<9){
             const slot=LIVESTOCK.length;
+            residents['test-animal-'+slot]=['small',4];
             LIVESTOCK.push({...LIVESTOCK[0],slot,id:'test-animal-'+slot,productId:'test-product-'+slot,
                 zone:2,feed:crop,feedId:CROPS[crop].id,level:8});
         }
@@ -344,7 +347,7 @@ test('a temporary 14-crop / 9-animal catalog reaches extra targets and keeps an 
         const targets=new Set();
         for(let seed=0;seed<45;seed++) {
             const f=makeFarm(T);
-            f.level=8;f.barn=3;
+            f.level=8;Object.assign(f.houses,{small:4,large:4,grass:6});
             f.seedId=seed;
             f.seeds.fill(0);
             f.stock[crop]=1;
@@ -366,6 +369,7 @@ test('a temporary 14-crop / 9-animal catalog reaches extra targets and keeps an 
         for(const kind of ['feedAnimal','collectAnimal'])assert.ok(targets.has(kind+':'+LIVESTOCK[i].id));
     } finally {
         CROPS.length=cropCount;
+        for(const a of LIVESTOCK.slice(animalCount))delete residents[a.id];
         LIVESTOCK.length=animalCount;
     }
 });

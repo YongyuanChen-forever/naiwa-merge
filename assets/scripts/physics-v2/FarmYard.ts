@@ -1,3 +1,6 @@
+import type {FarmPicnic} from './FarmPicnic';
+import {lightMotion} from './FarmMotion';
+import {toolArt} from './FarmTools';
 import {Graphics,Node} from 'cc';
 import {paint,uiNode} from '../render/UIPrimitives';
 import {decorOpen,STYLE_COSTS,yardOf} from './FarmCore';
@@ -86,6 +89,10 @@ class YardLight {
         const h=(this.now/3600000+8)%24;
         const night=Math.round(40*Math.min(1,Math.max(0,(Math.abs(h-12)-5)/2)))/40;
         if(night!==this.night)this.paintLight(night);
+        if(lightMotion()){
+            for(const n of this.motes)n.active=false;
+            return;
+        }
         if(this.pool.node.active){
             const pulse=1+.035*Math.sin(t*2.4);
             this.pool.node.setScale(pulse,pulse,1);
@@ -109,14 +116,20 @@ class YardLight {
 }
 
 interface Selection {
-    spot:number;sample:number;confirm:string;
+    spot:number;sample:number;confirm:string;album:FarmPicnic;
     choose(slot:number,style?:number):void;
     ask(key:string):void;
-    visit():void;
 }
 
-// Samples reuse the exact world artwork. All uncommitted changes stay in the
-// caller's view state. Only the final explicit action can touch the farm book.
+function lock(g:Graphics,x:number,y:number){
+    dot(g,x,y+4,7,brown);dot(g,x,y+4,4,milk);
+    g.fillColor=paint(brown);g.roundRect(x-10,y-10,20,16,4);g.fill();
+    g.fillColor=paint(honey);g.roundRect(x-8,y-8,16,12,3);g.fill();
+    dot(g,x,y-2,2.5,brown);
+}
+
+// The world furniture stays in place. Only these three thumbnail nodes belong
+// to the tray. Neither browsing nor switching trays issues a farm action.
 export class FarmYard {
     private readonly lighting:YardLight;
     private readonly root:Node;
@@ -137,72 +150,79 @@ export class FarmYard {
         this.shown=k;
         this.models.forEach((g,i)=>{
             g.clear();paintSample(g,k,i);
-            const scale=k===0?.295:.53;
-            g.node.setPosition((i-1)*spacing,k===0?-66:-100);
+            const scale=k===0?.347:.70;
+            g.node.setPosition((i-1)*spacing,k===0?-215:-254);
             g.node.setScale(scale,scale,1);
         });
     }
     draw(ui:FarmUI,s:Selection){
         const {me,g,area,button,word,box}=ui;
-        const {spot:k,sample:j}=s,f=yardOf(me),total=(me.picnic??0)+f.made;
-        const unlocked=decorOpen(me,k),owned=!!(f.owned[k]&(1<<j)),equipped=unlocked&&j===f.styles[k];
-        const cost=STYLE_COSTS[k][j],key='buy-'+k+'-'+j,name=styles[k][j]+spots[k];
-        const paying=unlocked&&!owned&&me.coins>=cost&&s.confirm===key;
-
-        button('回田地',-135,276,99,()=>ui.change('land'),milk,45,17,'','yard-back');
-        button('今日餐单',135,276,99,()=>ui.change('meals'),milk,45,16,'','yard-meals');
-        box(0,273,150,49,'#784123',15);box(0,277,150,48,'#27674C',15);
-        for(const side of [-1,1])dot(g,side*64,277,2.3,'#FFDA7D');
-        word('河畔小院',0,277,125,23,milk);
-        // The left flower rack, centre cloth and right lamp can be selected
-        // in the scene itself. Use the same camera as FarmLens.showYard.
-        for(let i=0;i<3;i++){
-            const x=YARD_X[i]*yardView.zoom,y=yardView.y;
-            if(i!==k&&!decorOpen(me,i))continue;
-            area('yard-object-'+i,x,i?y+3:y-39,i?78:204,i?111:92,()=>s.choose(i));
-            if(i!==k)continue;
-            const t=i?y+60:y-81,sign=i?1:-1;
-            for(const size of [12,8]){
-                g.fillColor=paint(size===12?brown:honey);
-                const a=t+sign*(size===12?0:3);
-                g.moveTo(x,a);g.lineTo(x-size,a+sign*size*1.14);g.lineTo(x+size,a+sign*size*1.14);
-                g.close();g.fill();
-            }
-        }
-        box(0,-145,368,288,'#94592E',24);box(0,-142,368,288,'#E9B768',24);
-        box(0,-139,364,284,milk,23);
-        if(paying){
-            word('换上'+name+'？',0,-48,308,25);
-            word('花费 '+cost+' 金币，购买后永久拥有',0,-92,320,18,brown);
-            word('余额  '+me.coins+'  →  '+(me.coins-cost),0,-128,300,17);
-            // Deliberately above the first Buy button, outside a double tap.
-            button('取消',-111,-182,102,()=>s.ask(''),milk,52,17,'','cancel-style');
-            button('确认花 '+cost+' 金币',56,-182,204,()=>{
-                s.ask('');ui.play({type:'buyStyle',slot:k,crop:j});
-            },green,52,18,'','buy-style-'+k+'-'+j);
+        const {spot:k,sample:j,album}=s,f=yardOf(me),stage=me.picnic??0;
+        const close=()=>s.choose(-1);
+        const key='buy-'+k+'-'+j;
+        const locked=k>=0&&!decorOpen(me,k);
+        const cost=k>=0?STYLE_COSTS[k][j]:0;
+        const name=k<0?'':styles[k][j]+spots[k];
+        const owned=k>=0&&!!(f.owned[k]&(1<<j));
+        if(k>=0&&!locked&&!owned&&s.confirm===key&&me.coins>=cost){
+            const cancel=()=>s.ask('');
+            g.fillColor=paint('#103B34',86);g.rect(-1200,-1200,2400,2400);g.fill();
+            box(0,-143,358,235,'#92582B',23);box(0,-138,356,235,honey,22);
+            box(0,-137,348,225,milk,21);
+            word('换上'+name+'？',0,-61,326,24);
+            toolArt(g,'coin',-60,-103,25);
+            word('花费 '+cost+' 金币',19,-103,215,20,brown);
+            word('余额  '+me.coins+'  →  '+(me.coins-cost),0,-147,319,18);
+            button('取消',-98,-206,119,cancel,'#F4DEBE',55,18,'','cancel-style');
+            button('确认购买',68,-206,174,()=>{cancel();ui.play({type:'buyStyle',slot:k,crop:j});},green,55,19,'','buy-style-'+k+'-'+j);
+            area('modal-body',0,-143,360,235,()=>{});
+            area('modal-out',0,0,1800,2200,cancel);
             return;
         }
-        this.show(k);
-        spots.forEach((title,i)=>{
-            button(title,(i-1)*spacing,-29,104,()=>s.choose(i),i===k?green:'#F7E8C8',44,17,'','spot-'+i);
-        });
-        styles[k].forEach((title,i)=>{
-            const x=(i-1)*spacing,on=j===i;
-            box(x,-110,104,97,on?green:'#E3CC99',14);
-            box(x,-109,on?98:101,on?90:93,on?'#E6F5D5':'#FFF3D7',11);
-            word(title,x,-114,96,16);
-            word(!unlocked?'可试摆':f.styles[k]===i?'使用中':f.owned[k]&(1<<i)?'已拥有':STYLE_COSTS[k][i]+' 金币',x,-137,94,14,brown,false);
-            area('sample'+k+i,x,-109,104,96,()=>s.choose(k,i));
-        });
-        word(!unlocked?'试摆中 · 再做 '+(k+1-total)+' 道菜解锁'+spots[k]:
-            equipped?name+'使用中 · 已解锁 '+Math.min(3,total)+'/3 处':
-            owned?'试摆中 · 已拥有'+name:'试摆中 · '+name,0,-184,335,16,brown);
-        if(!unlocked)button('去做菜',0,-237,238,()=>ui.change('meals'),green,51,18,'','yard-today');
-        else if(equipped)button('去河边看看',0,-237,238,s.visit,green,51,18,'','yard-view');
-        else if(owned)button('免费换上'+name,0,-237,246,()=>{
-            ui.play({type:'wearStyle',slot:k,crop:j});
-        },green,51,18,'','wear-'+k+'-'+j);
-        else if(me.coins<cost)word('还差 '+(cost-me.coins)+' 金币，可交单或卖菜',0,-237,328,17);
-        else button(cost+' 金币购买并换上',0,-237,248,()=>s.ask(key),honey,51,18,'','preview-style-'+k+'-'+j);
+        button('田地',-51,351,91,()=>ui.change('land'),milk,46,17,'back','yard-back');
+        button('餐单',137,351,95,()=>ui.change('meals'),milk,46,17,'order','yard-meals');
+        album.touches(ui);
+        const y=yardView.y-46,z=yardView.zoom;
+        area('yard-basket',stage||album.hasDish?53:0,y,52,50,()=>ui.change('picnic'));
+        if(!stage)button('邀奶兔野餐',0,y+62,148,()=>ui.change('picnic'),green,51,18,'','yard-invite');
+        if(stage||album.hasDish)area('yard-plate',0,y,50,50,album.hasDish?ui.cheer:()=>ui.change('picnic'));
+        for(let i=0;i<3;i++){
+            const x=i?YARD_X[i]*z:-54,t=i?yardView.y+9:y;
+            if(!decorOpen(me,i)&&k!==i){
+                dot(g,x,t-2,21,brown);dot(g,x,t,21,milk);lock(g,x,t);
+                box(x,t-32,59,24,brown,10);word(spots[i],x,t-32,55,15,milk);
+            }
+            area('yard-object-'+i,x,t,i?67:55,i?96:53,()=>s.choose(i));
+        }
+        if(decorOpen(me,0)||k===0)area('yard-fringe',0,y-26,204,30,()=>s.choose(0));
+        if(k>=0){
+            this.show(k);
+            box(0,-279,362,174,'#8D5228',21);box(0,-275,362,174,'#E6AE57',21);
+            box(0,-273,354,169,milk,19);
+            styles[k].forEach((_,i)=>{
+                const x=(i-1)*spacing,on=j===i;
+                box(x,-245,104,94,on?green:'#E4CB91',15);
+                box(x,-245,on?96:101,on?86:91,on?'#ECF9D7':'#FFF1CE',11);
+                if(locked)lock(g,x,-272);
+                else if(f.styles[k]===i)toolArt(g,'check',x,-272,24);
+                else if(!(f.owned[k]&(1<<i))){
+                    toolArt(g,'coin',x-18,-272,19);word(String(STYLE_COSTS[k][i]),x+11,-272,43,17,brown);
+                }
+                area('sample'+k+i,x,-245,104,95,()=>s.choose(k,i));
+            });
+            const next=k+1-stage-f.made;
+            if(locked){
+                word('再做 '+next+' 道菜',-74,-325,180,18,brown);
+                button('去餐单',93,-325,132,()=>ui.change('meals'),green,52,18,'','yard-today');
+            }else if(f.styles[k]===j){
+                word(name,-73,-325,180,19);
+                button('收起',93,-325,132,close,'#F4DEBE',52,18,'','yard-close');
+            }else if(owned){
+                button('换上'+name,0,-325,233,()=>ui.play({type:'wearStyle',slot:k,crop:j}),green,52,18,'','wear-'+k+'-'+j);
+            }else if(me.coins<cost)word('还差 '+(cost-me.coins)+' 金币',0,-325,280,18,brown);
+            else button('购买并换上 '+name,0,-325,250,()=>s.ask(key),honey,52,18,'','preview-style-'+k+'-'+j);
+            area('modal-body',0,-275,362,174,()=>{});
+        }
+        area('modal-out',0,0,1800,2200,()=>{if(k>=0)close();else album.stopCheers();});
     }
 }

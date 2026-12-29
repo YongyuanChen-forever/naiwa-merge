@@ -11,9 +11,10 @@ const root = resolve(__dirname, '..'), src = 'assets/scripts/physics-v2/';
 const dir = pathToFileURL(resolve(root, src)).href+'/';
 const store = 'assets/vendor/wechat-minigame-kit/src/store.js';
 const versions = {15:'d2ddcb8ef5082e514891af7352385d2f4c0333d5',16:'93b3a26fa6d58304984ed186faa100660018d0d7',
-    17:'d489ec4293e9c03cc71684d2093c5cc97e169968',18:'7bca6ab470162651b209f9350a73647e802a16d0'};
+    17:'d489ec4293e9c03cc71684d2093c5cc97e169968',18:'7bca6ab470162651b209f9350a73647e802a16d0',
+    19:'0cc38ee173714fdfb72b84bd8380b9daf4cba459'};
 const T = Date.UTC(2026,0,1,1);
-const KEY = 'naiwa.garden.local:save', BACK = 'naiwa.garden.local:before-119', BAD = 'naiwa.garden.local:damaged-119';
+const KEY = 'naiwa.garden.local:save', BACK = 'naiwa.garden.local:before-120', BAD = 'naiwa.garden.local:damaged-120';
 const parse = JSON.parse, serialize = JSON.stringify;
 const seed = {type:'plant',crop:0,slot:0};
 function source(v,file) {
@@ -48,7 +49,7 @@ registerHooks({
 const clients={};
 async function load(v){
     if(clients[v])return clients[v];
-    const get=name=>import(dir+'Farm'+name+'.ts'+(v===19?'':'?historic='+v));
+    const get=name=>import(dir+'Farm'+name+'.ts'+(v===20?'':'?historic='+v));
     return clients[v]={...await get('Book'),...await get('Core'),...v===17?await get('Lab'):{}};
 }
 function memory(raw) {
@@ -140,8 +141,8 @@ test('15→isolated historical lab→15 keeps exact player text across edits, ba
     assert.ok(p.writes.length>0&&p.writes.every(k=>k.startsWith('naiwa.lab.117:')));
     assert.equal(p.raw,raw);valid(new old.FarmBook(p,T));
 });
-test('15→19, 15→16→19, 15→17→19, native 17→19 preserve original text, timers and rewards',async()=>{
-    const c=await load(19), old=await load(15), hill=await load(17);
+test('15→20, 15→16→20, 15→17→20, native 17→20 preserve original text, timers and rewards',async()=>{
+    const c=await load(20), old=await load(15), hill=await load(17);
     const p15=memory(fixture(old)), f15=new old.FarmBook(p15,T);
     f15.play({type:'claimDaily',slot:0,crop:old.dayOf(T)},T);
     assert.equal(valid(f15).tasks.gems,1);
@@ -155,12 +156,13 @@ test('15→19, 15→16→19, 15→17→19, native 17→19 preserve original text
             const {self,homes}=parsed.data;
             p.writes.length=0;
             const b=new c.FarmBook(p,T);
-            assert.equal(valid(b).barn,2); // no loss of prior eligibility, even before adopting
+            assert.equal(valid(b).houses.large,3); // no loss of prior eligibility, even before adopting
             assert.equal(p.raw,before);assert.equal(p.writes.length,0);
             for(const [i,h] of [self,...homes].entries()){
                 const f=[b.data.self,...b.data.homes][i];
                 const padded=Array(c.CROPS.length-h.seeds.length).fill(0);
-                assert.deepEqual(f,{...h,seeds:[...h.seeds,...padded],stock:[...h.stock,...padded],barn:i?1:2});
+                assert.deepEqual(f,{...h,seeds:[...h.seeds,...padded],stock:[...h.stock,...padded],
+                    houses:i?c.makeFarm(T).houses:{version:1,small:3,large:3,grass:2,at:T,nextAt:T+c.GRASS_INTERVAL,revision:0}});
             }
             b.refresh(T);
             if(v>15){assert.equal(p.raw,before);assert.equal(p.writes.length,0);}
@@ -179,7 +181,7 @@ test('15→19, 15→16→19, 15→17→19, native 17→19 preserve original text
                 assert.match(reloaded.play({type:'claimDaily',slot:0,crop:c.dayOf(T),quote:reward.key},T),/已领取/);
                 assert.equal(p.raw,paid);
             }
-            console.log((native?'17':v===15?'15':'15→'+v)+'→19',mode,summary(before),'→',summary(p.raw));
+            console.log((native?'17':v===15?'15':'15→'+v)+'→20',mode,summary(before),'→',summary(p.raw));
             refuses(old,p,'future-schema');refuses(hill,p,'future-schema');
             reloaded.refresh(T+86400000);
             assert.equal(reloaded.issue,undefined);
@@ -188,7 +190,7 @@ test('15→19, 15→16→19, 15→17→19, native 17→19 preserve original text
     }
 });
 test('backup unavailable, capacity, false ack, thrown and interrupted writes never replace the only good text',async()=>{
-    const c=await load(19),original=fixture(await load(15));
+    const c=await load(20),original=fixture(await load(15));
     for(const failure of ['read','quota','false','lost','discard','competing','different']){
         const p=memory(original), {read,write}=p;
         let readCount=0;
@@ -232,7 +234,7 @@ test('backup unavailable, capacity, false ack, thrown and interrupted writes nev
     }
 });
 test('only confirmed valid checkpoints may replace a known broken primary, and never grant a duplicate reward',async()=>{
-    const c=await load(19), old=await load(15), p=memory(fixture(old));
+    const c=await load(20), old=await load(15), p=memory(fixture(old));
     const prior=new old.FarmBook(p,T);
     prior.play({type:'claimDaily',slot:0,crop:old.dayOf(T)},T);
     assert.equal(valid(prior).tasks.gems,1);
@@ -250,7 +252,7 @@ test('only confirmed valid checkpoints may replace a known broken primary, and n
     p.write=(k,t)=>{ write(k,t); if(k===KEY)throw Error('ack lost');return true;};
     assert.equal(r.restoreBackup(),true);assert.equal(r.canRestore,false);
     assert.equal(p.read(BAD),damaged);assert.equal(p.read(BACK),original);
-    assert.equal(valid(r).tasks.gems,1);assert.equal(valid(r).barn,2);
+    assert.equal(valid(r).tasks.gems,1);assert.equal(valid(r).houses.small,3);
     p.write=write;
     r.refresh(T);
     const now=valid(r);
@@ -262,9 +264,9 @@ test('only confirmed valid checkpoints may replace a known broken primary, and n
     assert.equal(valid(new c.FarmBook(p,T)).tasks.gems,1);
 });
 test('unknown or foreign snapshots, including future neighbours, never expose a rollback shortcut',async()=>{
-    const c=await load(19), old=fixture(await load(15));
+    const c=await load(20), old=fixture(await load(15));
     for(const [mutate,code] of [
-        [e=>e.schemaVersion=3,'future-schema'],[e=>e.namespace='other.game','namespace-mismatch'],
+        [e=>e.schemaVersion=4,'future-schema'],[e=>e.namespace='other.game','namespace-mismatch'],
         [e=>e.formatVersion=3,'invalid-save'],[e=>e.data.homes[2].barn=4,'invalid-save'],
         [e=>e.data.self.tasks.version=5,'invalid-save'],[e=>e.data.self.ranch.version=7,'invalid-save'],
     ]){
@@ -285,7 +287,7 @@ test('unknown or foreign snapshots, including future neighbours, never expose a 
 });
 
 test('an existing backup and missing primary cannot become a free new farm, or overwrite a returned primary',async()=>{
-    const c=await load(19), old=fixture(await load(15));
+    const c=await load(20), old=fixture(await load(15));
     for(const absent of [null,undefined,'']){
         const p=memory(absent);
         p.data.set(BACK,old);

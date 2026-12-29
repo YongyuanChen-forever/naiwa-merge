@@ -9,7 +9,7 @@ const {pathToFileURL} = require('node:url');
 const {mkdirSync, writeFileSync, readFileSync} = require('node:fs');
 const root = resolve(__dirname, '..'), src = 'assets/scripts/physics-v2/';
 const dir = pathToFileURL(resolve(root, src)).href + '/';
-const baseline = '7bca6ab470162651b209f9350a73647e802a16d0';
+const baseline = '0cc38ee173714fdfb72b84bd8380b9daf4cba459';
 const first = Date.UTC(2026, 0, 5, 0), minute = 60000, day = minute * 1440;
 const sessions = {twice: [[8,4],[20,4]], three: [[8,3],[13,3],[20,3]], active: [[8,120]]};
 const stamp = t => 'D'+(Math.floor((t-first)/day)+1)+' '+new Date(t+8*60*minute).toISOString().slice(11,16);
@@ -37,12 +37,13 @@ async function runtime(old) {
     return {...await get('Core'), ...await get('Supply'), validFarm:(await get('Book')).validFarm};
 }
 
-function week(api, schedule, mixed, strategy='always') {
+function week(api, houseOf, schedule, route, ration, strategy='fallback') {
+    const mixed=route!=='hen',old=!api.upgradeAction;
     const {act, makeFarm, farmTasks, CROPS, LIVESTOCK, order, spareFeed, husbandry, sellableProduct, reservedStock,
         penOf, ranchQuote, dailyMenu, saleQuote, dayOf, ranchOpen, barnLimit, areaCost, areaLevel, PICNIC} = api;
     const f = makeFarm(first);
     const owned = a=>penOf(f,a.slot).owned;
-    const summary = {schedule,mixed,strategy,actions:0, ordinary:{}, customers:{}, meals:{}, sales:{}, production:{},
+    const summary = {schedule,mixed,strategy,route,ration,grass:0,upgrades:[],eligible:{},emptyMeadow:{},actions:0, ordinary:{}, customers:{}, meals:{}, sales:{}, production:{},
         reservations:{}, noFeed:{}, days:[], byAction:{}, cashFlow:{}, levels:{}, adopted:{}, wait:[], prices:{},
         firstNewDish:null, firstCustomer:null, repeatedItem:0, offers:0, rationSkips:{}, bothReady:0, idle:0, ticks:0, budgetHits:0, long:{ticks:0, work:0, trades:0}, feed:{}, planted:{}, discounts:[]};
     let now, today, left, previous, previousIdle;
@@ -155,15 +156,46 @@ function week(api, schedule, mixed, strategy='always') {
     }
     function animals() {
         if(!ranchOpen(f)||!left)return;
-        const limit=barnLimit(f);
-        if(mixed&&f.barn<limit)transact('expandBarn',{slot:limit,cost:0});
+        if(old&&mixed&&f.barn<barnLimit(f))transact('expandBarn',{slot:barnLimit(f),cost:0});
+        const allowed=a=>mixed||a.id==='hen';
+        const candidates=LIVESTOCK.filter(a=>allowed(a)&&a.level<=f.level&&a.herd<=husbandry(f).level);
+        // A focused keeper finishes one house before investing in the other.
+        // Everyone can start with a hen. Only the actual rules decide eligibility.
+        const planned=a=>route==='both'||route==='hen'||a.id==='hen'||houseOf(a.slot)===route||(old?LIVESTOCK.filter(x=>houseOf(x.slot)===route).every(owned):f.houses[route]===4);
+        for(const a of candidates)if(planned(a)&&!owned(a)){
+            summary.eligible[a.id]??={since:stamp(now),at:now,delay:null};
+            if(old||!left)continue;
+            const h=api.houseOf(a.slot);
+            if(api.barnStep(a.slot)===f.houses[h]+1&&barnLimit(f,h)>f.houses[h]){
+                const action=api.upgradeAction(f,h);
+                if(!affordable(action.cost+50))continue;
+                transact(action.type,action);
+                summary.upgrades.push({h,to:action.to,id:a.id,time:stamp(now),at:now,cost:action.cost,
+                    balance:f.coins,short:Math.max(0,a.cost-f.coins),wait:null});
+            }
+        }
         const daily=farmTasks(f,now).daily;
         const priority=a=>daily.some(d=>d.animal===a.slot&&d.count<d.goal);
         for(const a of [...LIVESTOCK].sort((a,b)=>Number(priority(b))-Number(priority(a)))) {
             if(!left||(!mixed&&a.id!=='hen'))continue;
-            if(!owned(a)&&a.level<=f.level&&a.herd<=husbandry(f).level&&api.barnStep(a.slot)<=f.barn&&affordable(a.cost+50))
+            if(!owned(a)&&candidates.includes(a)&&planned(a)&&api.barnStep(a.slot)<=(old?f.barn:f.houses[api.houseOf(a.slot)])&&affordable(a.cost+50)){
                 herdAction('adopt',a.slot,{cost:a.cost});
+                const build=summary.upgrades.find(b=>b.id===a.id);
+                if(build)build.wait=(now-build.at)/minute;
+                summary.eligible[a.id]??={since:stamp(now),at:now,delay:null};
+                summary.eligible[a.id].delay=(now-summary.eligible[a.id].at)/minute;
+            }
             if(!left||!owned(a)||penOf(f,a.slot).readyAt)continue;
+            if(!old&&ration!=='crop'&&api.houseOf(a.slot)==='large'){
+                if(api.canGraze(f,a.slot,now)){
+                    const prior=api.grassState(f,now).count;
+                    herdAction('feedAnimal',a.slot,{qty:1,ration:'grass',quote:ranchQuote(f,a.slot,now,'grass')});
+                    assert.equal(api.grassState(f,now).count,prior-1);
+                    summary.grass++;
+                    continue;
+                }
+                if(ration==='grassOnly'){count(summary.emptyMeadow,a.name);continue;}
+            }
             if(spareFeed(f,a.slot,now))herdAction('feedAnimal',a.slot,{qty:1});
             else if(f.stock[a.feed])count(summary.reservations,a.name);
             else count(summary.noFeed,a.name);
@@ -195,7 +227,10 @@ function week(api, schedule, mixed, strategy='always') {
         for(const p of f.plots)if(p)planted[p.crop]++;
         // Limit speculative planting to one bed per species. Maintain enough
         // fresh feed for shared species, leaving priority for current goals.
-        for(const a of LIVESTOCK.filter(owned))needs[a.feed]+=a.time<=180?4:2;
+        for(const a of LIVESTOCK.filter(owned)){
+            if(ration==='grassOnly'&&api.houseOf(a.slot)==='large')continue;
+            needs[a.feed]+=a.time<=180?4:2;
+        }
         const potential=c=>f.stock[c.slot]+planted[c.slot]*4-keep[c.slot];
         const canPay=c=>c.level<=f.level&&(f.seeds[c.slot]||affordable(c.cost));
         for(const [slot,p] of f.plots.entries()) {
@@ -248,7 +283,7 @@ function week(api, schedule, mixed, strategy='always') {
             visit(h===sessions[schedule].at(-1)[0]&&n===duration-1);
         }
         summary.days.push({...today,actions:summary.actions-start,level:f.level,herd:husbandry(f).level,
-            fields:f.plots.length,barn:f.barn,owned:LIVESTOCK.filter(owned).length,coins:f.coins,
+            fields:f.plots.length,barn:old?f.barn:{...f.houses},owned:LIVESTOCK.filter(owned).length,coins:f.coins,
             gems:api.diamonds(f),orders:f.orders,value:value(),harvests:f.picked,main:f.tasks.id});
     }
     assert.ok(summary.bothReady<=summary.offers);
@@ -279,6 +314,7 @@ function pricing(api) {
     return rows.map(r=>({...r,premium:r.reward-r.raw,perAction:(r.reward-r.raw)/r.actions}));
 }
 
+
 async function main() {
     const output=process.argv[2], all=[];
     const current=await runtime(false), prior=await runtime(true);
@@ -287,16 +323,20 @@ async function main() {
     assert.deepEqual(current.LIVESTOCK,prior.LIVESTOCK);
     for(const old of [true,false]){
         const api=old?prior:current;
-        const version=old?'1.1.18':'1.1.19';
-        for(const key of Object.keys(sessions))for(const mixed of [false,true]){
-            const result=week(api,key,mixed,old?'legacy':'always');
-            all.push({version,...result});
-            if(!old&&mixed)for(const policy of ['never','fallback'])all.push({version,...week(api,key,mixed,policy)});
+        const version=old?'1.1.19':'1.1.20';
+        for(const key of Object.keys(sessions)){
+            for(const route of ['hen','small','large','both']){
+                for(const ration of old||route==='hen'?['crop']:['crop','grass','grassOnly']){
+                    const result=week(api,current.houseOf,key,route,ration);
+                    all.push({version,...result});
+                }
+            }
+            if(!old)for(const policy of ['never','always'])all.push({version,...week(api,current.houseOf,key,'both','grass',policy)});
         }
     }
     console.table(all.map(r=>{
         const end=r.days.at(-1);
-        return {version:r.version, schedule:r.schedule, herd:r.mixed?'mixed':'hen',strategy:r.strategy,
+        return {version:r.version, schedule:r.schedule, herd:r.route,ration:r.ration,strategy:r.strategy,grass:r.grass,
             guests:Object.values(r.customers).reduce((a,b)=>a+b,0),levels:end.level+'/'+end.herd,
             orders:end.orders,meals:Object.values(r.meals).reduce((a,b)=>a+b,0),
             net:end.value-40,actions:r.actions,perAction:((end.value-40)/r.actions).toFixed(2),idle:r.idle};
@@ -308,6 +348,25 @@ async function main() {
         if(row.strategy==='always')assert.equal(n(row),row.byAction.switchOrder??0);
     }
     assert.ok(all.some(r=>r.firstNewDish)&&all.some(r=>r.firstCustomer));
+    for(const row of all){
+        if(row.ration==='crop'||row.route==='hen')assert.equal(row.grass,0);
+        if(row.version==='1.1.19'||row.route==='hen')assert.deepEqual(row.upgrades,[]);
+        else {
+            for(const h of ['small','large']){
+                const paid=row.upgrades.filter(b=>b.h===h);
+                assert.deepEqual(paid.map(b=>b.to),Array.from({length:paid.length},(_,i)=>i+2));
+            }
+            assert.ok(row.upgrades.every(b=>b.balance>=0&&b.short>=0&&(b.wait===null||b.wait>=0)));
+        }
+    }
+    for(const schedule of Object.keys(sessions)){
+        const [a,b]=all.filter(r=>r.schedule===schedule&&r.route==='hen');
+        const economics=({barn,...day})=>day;
+        assert.deepEqual(a.days.map(economics),b.days.map(economics),'one-hen strategy stays affordable');
+        const both=all.find(r=>r.schedule===schedule&&r.route==='both'&&r.ration==='grass');
+        assert.equal(both.upgrades.reduce((a,b)=>a+b.cost,0),775);
+        assert.equal(both.days.at(-1).owned,8);
+    }
     const prices=pricing(current);
     for (const row of all)for(const price of prices){
         const name=price.actions===1?'普通 '+price.label:price.label in row.meals?price.label:'熟客 '+price.label+'×1';

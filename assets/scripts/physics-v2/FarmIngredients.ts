@@ -1,4 +1,4 @@
-import {CROPS,penOf,reservedStock,type Farm,type Meal,type PicnicTask} from './FarmCore';
+import {canGraze,CROPS,penOf,reservedStock,type Farm,type Meal,type PicnicTask} from './FarmCore';
 
 type Need=PicnicTask['needs'][number];
 type Step='stored'|'gather'|'growing'|'sow'|'space'|'locked';
@@ -64,7 +64,8 @@ export function kitchenPlan(f:Farm,task:PicnicTask&Pick<Meal,'products'>,now:num
     // Pen indices and crop indices overlap. A ready egg still needs collecting
     // before it can be served, and it must never route to the carrot field.
     const products=(task.products??[]).map(p=>productNeed(f,p,now));
-    const nextProduct=products.find(p=>p.step==='collect')??products.find(p=>p.step==='feed')??
+    const nextProduct=products.find(p=>p.step==='collect')??products.find(p=>p.step==='feed'&&canGraze(f,p.i,now))??
+        products.find(p=>p.step==='feed')??
         products.find(p=>p.step!=='stored');
     return {rows,next,waiting,plant,unsown,products,nextProduct,ready:!next&&!nextProduct};
 }

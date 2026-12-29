@@ -1,5 +1,6 @@
 ﻿import {kitchenPlan} from './FarmIngredients';
-import {dailyMenu,BAG_COST,CROPS,diamonds,farmTasks,LIVESTOCK,penOf,ranchOpen,type FarmTask} from './FarmCore';
+import {glyph} from './FarmGlyphs';
+import {canGraze,dailyMenu,BAG_COST,CROPS,diamonds,farmTasks,LIVESTOCK,penOf,ranchOpen,type FarmTask} from './FarmCore';
 import {dot,navArt,oval,produce} from './FarmArt';
 import {productArt} from './FarmAnimalArt';
 import {toolArt} from './FarmTools';
@@ -14,6 +15,7 @@ type Portrait=(i:number,x:number,y:number,size:number)=>boolean;
 function image(ui:FarmUI,t:FarmTask,x:number,y:number,size:number){
     const {g}=ui;
     if(t.kind==='collectAnimal')productArt(g,x,y,t.animal,size);
+    else if(t.kind==='feedAnimal'&&canGraze(ui.me,t.animal,ui.now))glyph(g,0,x,y,size);
     else if(t.kind==='feedAnimal')produce(g,x,y,LIVESTOCK[t.animal].feed,size/44);
     else if(t.kind==='viewStorage'||t.kind==='viewField')navArt(g,x,y,t.kind==='viewStorage'?2:0);
     else if(t.kind==='care')toolArt(g,ui.me.plots.find(p=>p?.trouble&&p.end>ui.now)?.trouble||'weed',x,y,size);

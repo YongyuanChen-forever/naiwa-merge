@@ -34,9 +34,13 @@ registerHooks({
                 'export const Graphics=0,Label=0,Layers=0,Node=0,Rect=0,Size=0,Sprite=0,SpriteFrame=0,' +
                 'Texture2D=0,UITransform=0,isValid=0,assetManager=0;'
         };
+        // Cocos compiles the decorated lane shader in the Web build. It is
+        // never mounted while exercising these in-memory menu callbacks.
+        if (url.endsWith('/FarmLane.ts')) return {shortCircuit:true,format:'module',source:'export function mountLane(){}'};
         if (!url.endsWith('.ts')) return next(url, context);
         let text = readFileSync(fileURLToPath(url), 'utf8');
         if (url.endsWith('/FarmCatalog.ts')) text = text.replace('export const CROPS=indexed',extended+'\nexport const CROPS=indexed');
+        if (future && url.endsWith('/FarmSupply.ts')) text = text.replace('const prices=',"residents['future-hen']=['small',1];\nconst prices=");
         return { shortCircuit: true, format: 'module', source: stripTypeScriptTypes(text,{ mode:'transform' }) };
     },
 });
@@ -44,11 +48,12 @@ const current = name => require(resolve(source, 'Farm'+name+'.ts'));
 const { makeFarm, CROPS, LIVESTOCK, act, validRanch, dayOf } = current('Core');
 const { FarmMarket } = current('Market'), { FarmPanels } = current('Panels');
 const { FarmRanch } = current('Ranch'), { BarnCamera, pens } = current('Pasture');
+const { Walker } = current('Grazing');
 const { taskBoard } = current('Tasks');
 const now = Date.UTC(2026,1,1,5);
 function scene() {
     const me = makeFarm(now), rectangles = new Map(), labels = [];
-    me.level = 15;me.barn=3;
+    me.level = 15;Object.assign(me.houses,{small:4,large:4,grass:6});
     me.stock.fill(7);
     me.seeds.fill(2);
     me.ranch = {version:2,revision:180,at:now,collected:65,
@@ -62,6 +67,9 @@ function scene() {
             assert.ok(!rectangles.has(id), 'Duplicate button '+id);
             assert.ok(Math.abs(x)+w/2<=195 && Math.abs(y)+h/2<=370, 'Clipped button '+id);
             for (const rect of rectangles.values()) {
+                // Moving actor bodies and bubbles share the meadow. Their
+                // priority and projections are tested independently below.
+                if([id,rect.id].some(key=>/^ranch-(pen|bubble)-|^barn-blank/.test(key)))continue;
                 assert.ok(Math.abs(rect.x-x)>=(rect.w+w)/2 || Math.abs(rect.y-y)>=(rect.h+h)/2,
                     'Overlapping buttons '+rect.id+' and '+id);
             }
@@ -88,8 +96,9 @@ function scene() {
         return b;
     }
     const ranch=Object.assign(Object.create(FarmRanch.prototype),{
-        region:0,shopPage:0,focusSlot:-1,
-        scene:{camera:new BarnCamera(),ready:true,portrait(){},show(){},stopFlights(){},hitCenter:i=>pens[i]},
+        targets:new Map(),shopPage:0,focusSlot:-1,selected:-1,
+        scene:{camera:new BarnCamera(),ready:true,portrait(){},show(){},stopFlights(){},stop(){},preview(){},builtRoom(){},feed(){},
+            hitCenter:i=>pens[i],bounds(i){const {x,y,w}=pens[i];return {x,y:y+30,w,bx:x,by:y+73,visible:true};}},
     });
     return {ui,ranch,me,draw,press,rectangles,labels};
 }
@@ -200,7 +209,8 @@ test('new pasture keeps full-size animals, product hit targets, and matching tas
     field();
     const width=rectangles.get('ranch-pen-0').w;
     assert.ok(rectangles.has('ranch-pen-0'));
-    assert.ok(rectangles.get('ranch-pen-4').w>=80&&width>=80);
+    assert.ok(rectangles.get('ranch-pen-4').w>=58&&width>=58);
+    assert.ok(rectangles.get('ranch-bubble-4').w>=44);
     assert.ok(rectangles.has('ranch-pen-7')&&!rectangles.has('ranch-product-7'));
     ranch.focus(7);shop();press('market-animal-7');
     assert.equal(ui.target,7);
@@ -226,10 +236,85 @@ test('locked ranch preview offers a planting shortcut, never a purchase or feedi
     }
     me.tasks.count=3;
     draw(()=>ranch.draw(ui));
-    const trigger=press('ranch-pen-0');
+    assert.ok(!rectangles.has('ranch-pen-0'),'no unowned portraits on the lawn');
+    press('barn-shop');draw(()=>ranch.market(ui));
+    const trigger=press('market-animal-0');
     draw(()=>ranch.drawer(ui));
     const confirm=rectangles.get('ranch-confirm');
     assert.ok(Math.abs(trigger.y-confirm.y)>(trigger.h+confirm.h)/2);
     press('ranch-cancel');assert.equal(me.ranch,undefined);
+});
+
+test('both barn signs quote one stage, keep adoption separate and select the correct market page',()=>{
+    const {ui,me,ranch,draw,press,rectangles,labels}=scene();
+    const rabbit=LIVESTOCK.find(a=>a.id==='angora-rabbit');
+    Object.assign(me.houses,{small:2,large:3,grass:4});
+    for(const i of [4,6,7])me.ranch.pens[i]={owned:false,stock:0,readyAt:0};
+    me.coins=100;
+    const field=()=>draw(()=>ranch.draw(ui));
+    field();press('barn-small');field();
+    assert.ok(labels.includes('扩建 100')&&labels.includes('长毛兔另付 225'));
+    assert.ok(labels.some(s=>s.includes('领养还差 225')));
+    const build=press('build-confirm');build.run();
+    assert.deepEqual([me.houses.small,me.houses.large,me.coins,me.ranch.pens[rabbit.slot].owned],[3,3,0,false]);
+    field();press('build-shop');draw(()=>ranch.market(ui));
+    press('market-animal-'+rabbit.slot);draw(()=>ranch.drawer(ui));
+    assert.ok(rectangles.has('ranch-warehouse')&&!rectangles.has('ranch-confirm'));
+    press('ranch-cancel');assert.equal(me.coins,0);
+});
+
+test('grass and crop toggles are previews, and a second callback cannot spend a ration',()=>{
+    const {ui,me,ranch,draw,press,rectangles}=scene();
+    const field=()=>draw(()=>ranch.draw(ui)),drawer=()=>draw(()=>ranch.drawer(ui));
+    const before=structuredClone(me);
+    field();press('barn-grass');field();press('ranch-pen-3');drawer();
+    assert.equal(ranch.offer.action.ration,'grass');
+    press('ranch-crop');drawer();assert.equal(ranch.offer.action.ration,'crop');
+    press('ranch-cancel');assert.deepEqual(me,before);
+    field();press('ranch-bubble-3');drawer();
+    const feed=press('ranch-confirm');feed.run();
+    assert.equal(me.houses.grass,before.houses.grass-1);
+    assert.deepEqual(me.stock,before.stock);
+    assert.equal(me.ranch.pens[3].readyAt,now+LIVESTOCK[3].time*1000);
+    field();assert.ok(!rectangles.has('ranch-bubble-3'));
+});
+
+test('projected feet determine foreground hits, with product bubbles above bodies',()=>{
+    const {ui,ranch,draw}=scene();draw(()=>ranch.draw(ui));
+    const bodies=[0,1].map(i=>({id:'ranch-pen-'+i,x:24,y:34,w:70,h:70}));
+    const center={x:24,y:34};
+    assert.equal(ranch.hit(center,bodies).id,'ranch-pen-1');
+    assert.equal(ranch.hit(center,[...bodies,{...bodies[0],id:'ranch-bubble-0'}]).id,'ranch-bubble-0');
+    ranch.focus(1);ranch.startPan(center);
+    assert.equal(ranch.movePan({x:25,y:33}),false);
+    assert.equal(ranch.movePan({x:61,y:35}),true);
+    assert.equal(ranch.movePan(center),true);
+});
+
+test('open meadow visits a shared patch, the duck swims and a pause cannot move the target',()=>{
+    const animals=pens.map((_,i)=>new Walker(i));animals.forEach(a=>a.owned=true);
+    const tracks=animals.map(()=>[]),visits=new Set();
+    for(let k=0;k<1800;k++){
+        for(const w of animals){
+            w.tick(1/60,animals);
+            tracks[w.slot].push([w.x,w.y]);
+            if(w.x===25&&w.y===-27)visits.add(w.slot);
+            if(w.slot!==2)assert.ok(w.x>=-41||w.y>=-61||w.y<=-168,'land animal in pond');
+        }
+    }
+    assert.ok(visits.size>=2);
+    tracks.forEach((pts,i)=>{
+        const dx=pts.map(p=>p[0]),dy=pts.map(p=>p[1]);
+        const range=Math.max(...dx)-Math.min(...dx)+Math.max(...dy)-Math.min(...dy);
+        if(i===6)assert.equal(range,0);else assert.ok(range>70,LIVESTOCK[i].name);
+    });
+    assert.ok(tracks[2].some(([x,y])=>y===-117&&x===-94));
+    const target=animals[3],at=[target.x,target.y];
+    target.hold=2;
+    for(let i=0;i<119;i++)target.tick(1/60,animals);
+    assert.deepEqual([target.x,target.y],at);
+    target.graze();let fed=false;
+    for(let i=0;i<600;i++){for(const a of animals)a.tick(1/60,animals);if(target.bite&&!target.grazing)fed=true;}
+    assert.ok(fed);
 });
 }

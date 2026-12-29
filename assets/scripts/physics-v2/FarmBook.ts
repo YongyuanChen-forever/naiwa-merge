@@ -1,7 +1,7 @@
 import {ORIGINAL_CROPS} from './FarmCatalog';
 import kit from '../../vendor/wechat-minigame-kit/src/store.js';
 import type {StoragePort,SaveStore} from '../../vendor/wechat-minigame-kit/src/store.js';
-import {act,type Action,makeFarm,cropAt,type Farm,CROPS,LIVESTOCK,migrateBarn,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
+import {act,type Action,makeFarm,cropAt,type Farm,CROPS,LIVESTOCK,migrateBarn,validHouses,validOrders,order,validYard,dayOf,advanceYard,reservedStock,
     INITIAL_FIELDS,MAX_FIELDS,areaLevel,validRanch,validTasks,enterTasks,taskDate} from './FarmCore';
 
 export const LOCALS=['奶兔','奶狗','奶蛙'];
@@ -54,11 +54,13 @@ function teaAction(v:Village,a:Action & {round?:number},now:number,target:number
     f.log.unshift(msg);f.log.length=Math.min(20,f.log.length);
     return msg;
 }
-export function validFarm(x:unknown):x is Farm{
-    const f=x as Farm;
+type StoredFarm=Farm&{barn?:number};
+export function validFarm(x:unknown):x is Farm{return validateFarm(x,false);}
+function validateFarm(x:unknown,legacy:boolean):x is StoredFarm{
+    const f=x as StoredFarm;
     return !!f&&[f.level,f.xp,f.coins,f.dogUntil,f.bags,f.orders,f.picked,f.visits].every(natural)&&f.level>0&&
-        (f.barn===undefined||natural(f.barn)&&f.barn>=1&&f.barn<=3)&&
-        (f.seedId===undefined||natural(f.seedId))&&Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&validTasks(f)&&
+        (legacy?f.houses===undefined&&(f.barn===undefined||natural(f.barn)&&f.barn>=1&&f.barn<=3):f.barn===undefined)&&
+        (f.seedId===undefined||natural(f.seedId))&&Number.isSafeInteger(f.day)&&validOrders(f)&&validRanch(f)&&validYard(f)&&validTasks(f)&&(legacy||validHouses(f))&&
         [f.seeds,f.stock].every(ar=>Array.isArray(ar)&&ar.length>=ORIGINAL_CROPS.length&&ar.length<=CROPS.length&&ar.every(natural))&&
         f.seeds.length===f.stock.length&&
         Array.isArray(f.plots)&&f.plots.length>=INITIAL_FIELDS&&f.plots.length<=MAX_FIELDS&&
@@ -104,37 +106,47 @@ function tendHomes(v:Village,now:number,viewing:number,commit:boolean){
     return false;
 }
 const namespace='naiwa.garden.local';
-const primary=namespace+':save',checkpoint=namespace+':before-119',quarantine=namespace+':damaged-119';
-const legacyCheckpoint=namespace+':before-118';
-const schemaVersion=2;
-// The kit writes upgraded schemas during load. Project a v1 envelope *only in
-// memory* so reading still costs no revision and never touches a player's save.
-// Keep the original text outside this projection for backup and conflict checks.
-// V2 writes make 1.1.18 and older readers stop before interpreting a new offer.
-function forReader(raw:unknown){
+const primary=namespace+':save',checkpoint=namespace+':before-120',quarantine=namespace+':damaged-120';
+const schemaVersion=3;
+const farms=(v:Village)=>[v.self,...v.homes];
+function validVillage(v:Village,legacy:boolean){
+    return !!v&&v.marketVersion===1&&validateFarm(v.self,legacy)&&natural(v.season)&&natural(v.visit)&&
+        Array.isArray(v.homes)&&v.homes.length===LOCALS.length&&v.homes.every(h=>validateFarm(h,legacy))&&validTea(v);
+}
+// The kit normally writes upgrades on load. Instead validate the previous wire format first,
+// project a private copy and keep the exact previous bytes for conflict checks and backup.
+function forReader(raw:unknown,now:number){
     if(typeof raw!=='string'||!raw)return raw;
-    let save:{schemaVersion?:unknown;data?:{marketVersion?:unknown}}|null;
+    let save:{schemaVersion?:unknown;data?:Village}|null;
     try{save=JSON.parse(raw);}catch{return raw;}
-    if(save?.schemaVersion!==1)return raw;
-    if(save.data&&typeof save.data==='object'&&!Array.isArray(save.data)&&save.data.marketVersion===undefined)
-        save.data.marketVersion=1;
+    if(save?.schemaVersion!==1&&save?.schemaVersion!==2)return raw;
+    const v=save.data;
+    try{
+        if(save.schemaVersion===1&&v&&typeof v==='object'&&!Array.isArray(v)&&v.marketVersion===undefined)v.marketVersion=1;
+        if(!v||!validVillage(v,true))throw Error('旧版农场存档异常');
+        for(const f of farms(v) as StoredFarm[]){
+            migrateBarn(f,f.barn,now);
+            delete f.barn;
+        }
+    }catch{
+        // Retain the original envelope so the kit still checks namespace, revision and receipts.
+        return JSON.stringify({...save,schemaVersion,data:null});
+    }
     return JSON.stringify({...save,schemaVersion});
 }
-// A newer checkpoint must not be silently bypassed when unreadable. Select the
-// earlier release only if no 1.1.19 checkpoint has ever been written here.
 function checkpointText(storage:StoragePort){
-    const latest=storage.read(checkpoint);
-    return latest==null||latest===''?storage.read(legacyCheckpoint):latest;
+    // A damaged newer checkpoint is never skipped in favour of a still older one.
+    for(const key of [checkpoint,namespace+':before-119',namespace+':before-118']){
+        const text=storage.read(key);
+        if(text!=null&&text!=='')return text;
+    }
 }
-const farms=(v:Village)=>[v.self,...v.homes];
 function checked(raw:unknown):Village{
     const v=raw as Village;
-    if(!v||v.marketVersion!==1||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
-        v.homes.length!==LOCALS.length||!v.homes.every(validFarm)||!validTea(v))throw Error('本地农场存档异常');
+    if(!validVillage(v,false))throw Error('本地农场存档异常');
     // The store supplies a private copy. A preview alone never writes a migration.
     for(const farm of farms(v)){
         while(farm.stock.length<CROPS.length){farm.seeds.push(0);farm.stock.push(0);}
-        migrateBarn(farm);
         // The pre-ticket reader used the level BEFORE playing. Freeze that
         // price on this private copy for every household, including neighbours.
         farm.ticket??=order(farm);
@@ -152,22 +164,24 @@ function preserve(storage:StoragePort,key:string,raw:string){
 function recoverable(raw:string){
     let e:{namespace?:unknown;formatVersion?:unknown;schemaVersion?:unknown;data?:Village}|null;
     try{ e=JSON.parse(raw); }catch{return true;}
-    if(!e||e.namespace!==namespace||(e.schemaVersion!==1&&e.schemaVersion!==schemaVersion)||e.formatVersion!==1)return false;
+    if(!e||e.namespace!==namespace||(e.schemaVersion!==1&&e.schemaVersion!==2&&e.schemaVersion!==schemaVersion)||e.formatVersion!==1)return false;
     const v=e.data;
-    if(!v||((e.schemaVersion===schemaVersion||v.marketVersion!==undefined)&&v.marketVersion!==1)||
+    if(!v||((e.schemaVersion!==1||v.marketVersion!==undefined)&&v.marketVersion!==1)||
         !Array.isArray(v.homes)||v.homes.length>LOCALS.length)return false;
-    return farms(v).every(f=>!f||(
+    return (farms(v) as StoredFarm[]).every(f=>!f||(
         (f.ticket?.version===undefined||f.ticket.version===2)&&
         (f.yard?.version===undefined||f.yard.version===2)&&
         (f.tasks===undefined||f.tasks?.version===1||f.tasks?.version===2)&&
         (f.ranch===undefined||f.ranch?.version===1||f.ranch?.version===2)&&
-        (f.barn===undefined||natural(f.barn)&&f.barn<=3)&&
+        (e!.schemaVersion===schemaVersion?f.barn===undefined&&f.houses?.version===1:
+            f.houses===undefined&&(f.barn===undefined||natural(f.barn)&&f.barn<=3))&&
         !(f.stock?.length>CROPS.length||f.seeds?.length>CROPS.length||
           (f.ranch?.pens?.length??0)>LIVESTOCK.length||f.plots?.length>MAX_FIELDS)));
 }
 export class FarmBook {
     private store:SaveStore<Village>;
     private storage:StoragePort;
+    private migrationTime:number;
     private observed?:string|null;
     private missing=false;
     private opening=true;
@@ -177,6 +191,7 @@ export class FarmBook {
     data:Village;
     constructor(storage:StoragePort,now:number){
         this.storage=storage;
+        this.migrationTime=now;
         const initial=():Village=>({marketVersion:1,self:makeFarm(now),homes:LOCALS.map((_,i)=>neighbor(i,now)),season:now,visit:now});
         const guarded:StoragePort={
             read:key=>{
@@ -193,7 +208,7 @@ export class FarmBook {
                 }
                 // Never normalize a competing writer's bytes. Even a re-encoded
                 // v1 snapshot must reach the kit as a conflict before we back up.
-                return this.opening||this.before===raw?forReader(raw):raw;
+                return this.opening||this.before===raw?forReader(raw,this.migrationTime):raw;
             },
             write:(key,text)=>{
                 // The kit has compared its baseline with the primary. Verify the original bytes
@@ -204,7 +219,7 @@ export class FarmBook {
                     this.backupFailed=false;
                     if(storage.read(key)!==this.before)return false;
                 }
-                return storage.write(key,text);
+                return storage.write(key,text)===true&&storage.read(key)===text;
             },
         };
         this.store=kit.createSaveStore<Village>({storage:guarded,namespace,schemaVersion,initial,validate:checked});
@@ -218,7 +233,7 @@ export class FarmBook {
         const raw=this.observed;
         if(raw&&!this.issue){
             // The primary has already passed both envelope and village validation.
-            if(JSON.parse(raw).schemaVersion===1)this.before=raw;
+            if(JSON.parse(raw).schemaVersion<schemaVersion)this.before=raw;
         }else if(this.missing||this.issue==='invalid-save'&&raw&&recoverable(raw)){
             try{
                 const original=checkpointText(this.storage);
@@ -229,7 +244,7 @@ export class FarmBook {
         }
     }
     private validateBackup(raw:string){
-        const safe=kit.createSaveStore<Village>({storage:{read:()=>forReader(raw),write:()=>false},namespace,schemaVersion,
+        const safe=kit.createSaveStore<Village>({storage:{read:()=>forReader(raw,this.migrationTime),write:()=>false},namespace,schemaVersion,
             initial:()=>{throw Error('missing checkpoint');},validate:checked});
         const {snapshot,status}=safe.load();
         if(status!=='loaded'||!snapshot||snapshot.revision===Number.MAX_SAFE_INTEGER)return;

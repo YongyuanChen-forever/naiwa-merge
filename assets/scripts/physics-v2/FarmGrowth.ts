@@ -1,6 +1,6 @@
 // Task rules use successful actions, never UI, log text or net inventory deltas.
 import type {Action,Farm} from './FarmCore';
-import {dayOf,penOf,spareFeed,achieved,cropOpen,ranchOpen} from './FarmSupply';
+import {barnStep,houseOf,canGraze,dayOf,penOf,spareFeed,achieved,cropOpen,ranchOpen} from './FarmSupply';
 import {CROPS,DAILY_GEMS,GROWTH_RULES as rule,HERD_REWARDS as reward,LIVESTOCK,ORIGINAL_CROPS,
     PLANT_REWARDS,UNLOCKS} from './FarmCatalog';
 import {dailyKey,drawDaily,validPick,type DailyPick} from './FarmDaily';
@@ -32,7 +32,12 @@ export function husbandry(f:Farm){
 }
 export function availableUnlocks(f:Farm){
     const open=ranchOpen(f),level=husbandry(f).level;
-    return UNLOCKS.filter(u=>(!u.pasture||open)&&f.level>=u.level&&level>=u.herd);
+    return UNLOCKS.filter(u=>{
+        if(u.pasture&&!open||f.level<u.level||level<u.herd)return false;
+        if(u.kind!=='animal')return true;
+        const a=LIVESTOCK.find(a=>a.id===u.id)!;
+        return f.houses[houseOf(a.slot)]>=barnStep(a.slot);
+    });
 }
 export function diamonds(f:Farm){return f.tasks?.gems??0;}
 export function taskDate(f:Farm){return Math.max(f.day,f.yard?.day??-1,f.tasks?.day??-1);}
@@ -84,7 +89,7 @@ function score(f:Farm,t:FarmTask,now:number){
     if(t.count>=t.goal)return 0;
     const p=penOf(f,t.animal),collect=t.kind==='collectAnimal';
     if(p.readyAt)return collect?(p.readyAt<=now?1:3):5;
-    return collect?6:spareFeed(f,t.animal,now)?2:4;
+    return collect?6:canGraze(f,t.animal,now)||spareFeed(f,t.animal,now)?2:4;
 }
 const oldDaily:DailyPick[]=(['login','harvest','water'] as const).map(kind=>({kind,crop:-1,animal:-1,goal:1}));
 function record(d:DailyPick,id:number,old?:OldProgress):DailyRecord {
@@ -154,7 +159,7 @@ export function claimTask(f:Farm,a:Action,now:number,earn:(f:Farm,xp:number)=>vo
     check(task.count>=task.goal&&f.level>=task.level,'任务尚未完成');
     if(task.animal>=0){
         check(ranchOpen(f)&&penOf(f,task.animal).owned,'牧场尚未开放');
-        check(now>=(f.ranch?.at??0),'请校准设备时间');
+        check(now>=Math.max(f.houses.at,f.ranch?.at??0),'请校准设备时间');
         check(nat(t.bonusXp+task.xp)&&nat(f.coins+task.coins),'牧场奖励超出上限');
     }
     if(daily){

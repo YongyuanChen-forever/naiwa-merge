@@ -84,8 +84,8 @@ export class FarmLabPanel{
             fn();this.reload(timeOnly);this.notice='已更新测试档';
         };
         if(this.page===0){
-            presets.forEach((s,i)=>button('preset-'+i,s,i%2?89:-89,122-68*Math.floor(i/2),168,
-                ()=>apply(()=>lab.preset(s)),i>=8?orange:green));
+            presets.forEach((s,i)=>button('preset-'+i,s,i%2?89:-89,122-57*Math.floor(i/2),168,
+                ()=>apply(()=>lab.preset(s)),i>=10?orange:green));
             button('reset','重置',120,-232,108,()=>apply(()=>lab.reset()),orange);
             button('backup','备份测试档',-120,-232,108,()=>{lab.saveBackup();this.notice='已备份测试档和时钟';},sand);
             button('restore','还原备份',0,-232,108,()=>apply(()=>lab.restore()),sand);

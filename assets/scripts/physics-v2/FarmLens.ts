@@ -13,15 +13,15 @@ export const PICNIC_SITE={x:-6,y:-382,scale:.60} as const;
 // Both the editor and the village use the same physical objects and ground anchors.
 export const YARD_X=[0,-110,110] as const;
 export const yardBase=PICNIC_SITE.y-24;
-export const yardView={zoom:1.30,y:111} as const;
+export const yardView={zoom:1.36,y:-15} as const;
 const seats=[[0],[-52,43],[-86,83,0]] as const;
-export const picnicSeats=(stage:number)=>seats[stage<=1?0:stage===2?1:2];
+export const picnicSeats=(stage:number)=>stage===0?[]:seats[stage<=1?0:stage===2?1:2];
 export const picnicVisible=(panY:number,zoom:number)=>panY+(PICNIC_SITE.y+PICNIC_SITE.scale*85)*zoom> -300;
 // The bottom edge of the fixed village controls is at y=251.
 export const signsVisible=(y:number,zoom:number)=>y+143*zoom<250;
 export const hostVisible=(y:number,zoom:number)=>y+169*zoom<250&&!picnicVisible(y,zoom);
 interface XY {x:number;y:number}
-export type Site=number|'shop'|'stock'|'host'|'picnic'|'trellis'|'lantern'|'pup'|'frog'|'pot'|null;
+export type Site=number|'shop'|'stock'|'host'|'picnic'|'cloth'|'trellis'|'lantern'|'pup'|'frog'|'pot'|null;
 function project(side:3|4|5,stepX:number,stepY:number,top:number){
     const cells:XY[]=[];
     for(let row=0;row<side;row++)for(let col=0;col<side;col++){
@@ -52,11 +52,11 @@ export class FarmLens {
     picnicStage:number|null=null;
     decorMask=0;
     get held(){return this.grab!==null;}
-    showYard(edit:boolean){
+    showYard(edit:boolean,browse=false){
         this.clear();
-        this.zoom=edit?yardView.zoom:1;
+        this.zoom=edit?(browse?yardView.zoom:1.3):1;
         this.x=-PICNIC_SITE.x*this.zoom;
-        this.y=edit?yardView.y-PICNIC_SITE.y*this.zoom:275;
+        this.y=edit?(browse?yardView.y:111)-PICNIC_SITE.y*this.zoom:275;
     }
     private grab:XY|null=null;
     private anchor={x:0,y:0};
@@ -121,9 +121,12 @@ export class FarmLens {
         }
         if(this.picnicStage!==null&&picnicVisible(this.y,this.zoom)&&p.y> -298){
             const u=(x-PICNIC_SITE.x)/PICNIC_SITE.scale,v=(y-PICNIC_SITE.y)/PICNIC_SITE.scale;
-            // The blanket stays full width. Above it only occupied seats respond.
-            if(v>=-90&&v<=-24&&Math.abs(u)<=132)return 'picnic';
-            if(v> -32&&v<=80&&picnicSeats(this.picnicStage).some(cx=>Math.abs(u-cx)<=47))return 'picnic';
+            // Only the basket and plate open the old picnic destination.
+            // Walking companions own their own moving targets in the close-up.
+            if(v>=-90&&v<=-24&&Math.abs(u)<=132){
+                if(Math.abs(u-(this.picnicStage?65:0))<=25||Math.abs(u)<=25)return 'picnic';
+                return 'cloth';
+            }
         }
         if(p.y> -298&&picnicVisible(this.y,this.zoom)&&Math.abs(y-yardBase-28)<=35){
             if((this.decorMask&2)&&Math.abs(x-PICNIC_SITE.x-YARD_X[1])<=26)return 'trellis';

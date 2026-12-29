@@ -20,12 +20,13 @@ registerHooks({
 });
 const { FarmLab, presets } = require('farm-lab');
 const { FarmBook, validFarm } = require(path.join(root,'FarmBook.ts'));
-const { CROPS, LIVESTOCK, dayOf, farmTasks, ranchOpen, husbandry } = require(path.join(root,'FarmCore.ts'));
+const { CROPS, LIVESTOCK, dayOf, farmTasks, ranchOpen, husbandry, upgradeAction, grassState } = require(path.join(root,'FarmCore.ts'));
 const farm='naiwa.garden.local:save';
 function fixture(){
     const protectedKeys=[farm,'naiwa.classic:save','naiwa.garden.local:before-118','naiwa.garden.local:damaged-118',
         'naiwa.lab.117:active','naiwa.lab.117:backup',
-        'naiwa.garden.local:before-119','naiwa.garden.local:damaged-119','naiwa.lab.118:active','naiwa.lab.118:backup'];
+        'naiwa.garden.local:before-119','naiwa.garden.local:damaged-119','naiwa.lab.118:active','naiwa.lab.118:backup',
+        'naiwa.garden.local:before-120','naiwa.garden.local:damaged-120','naiwa.lab.119:active','naiwa.lab.119:backup'];
     const database=new Map(protectedKeys.map((k,i)=>[k,'private fixture '+i]));
     const touched=[];
     let wall=12345;
@@ -35,7 +36,7 @@ function fixture(){
     };
     const start=()=>new FarmLab(backing,()=>wall);
     return {lab:start(),database,backing,start,tick:ms=>wall+=ms,check(){
-        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.119:')));
+        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.120:')));
         protectedKeys.forEach((k,i)=>assert.equal(database.get(k),'private fixture '+i));
     }};
 }
@@ -86,12 +87,16 @@ test('all normal presets load through FarmBook for '+CROPS.length+'/'+LIVESTOCK.
             assert.ok(f.stock.slice(6).concat(f.seeds.slice(6)).every(v=>v===0));
             lab.advance('产出');
             assert.ok(f.ranch.pens.every(p=>p.readyAt<=lab.now()));
-            assert.equal(f.barn,name==='旧四只在产'?2:1);
+            assert.deepEqual([f.houses.small,f.houses.large],name==='旧四只在产'?[3,3]:[2,2]);
         }else if(name==='旧山羊在产'){
-            assert.equal(f.barn,2);
+            assert.deepEqual([f.houses.small,f.houses.large],[3,3]);
             assert.ok(f.ranch.pens[LIVESTOCK.find(a=>a.id==='goat').slot].readyAt>lab.now());
-        }else if(name==='全解锁'||name==='缺粮零金币'){
-            assert.equal(f.barn,3);
+        }else if(name==='三位到齐'){
+            assert.deepEqual([f.picnic,f.yard.pick,f.yard.owned],[3,-1,[1,1,1]]);
+            assert.equal(b.data.tea,undefined);
+        }else if(name==='全解锁'||name==='全动物'||name==='缺粮零金币'){
+            assert.deepEqual([f.houses.small,f.houses.large],[4,4]);
+            assert.equal(grassState(f,lab.now()).count,name==='缺粮零金币'?0:6);
             assert.equal(f.ranch.pens.length,LIVESTOCK.length);
             assert.ok(f.ranch.pens.every(p=>p.owned));
         }
@@ -122,7 +127,7 @@ test('failed load or save never opens a real key and recovery can replace a brok
     assert.deepEqual(database,old);
     backing.reject=false;b.retry();
     assert.equal(b.issue,undefined);
-    database.set('naiwa.lab.119:active','{bad clock');
+    database.set('naiwa.lab.120:active','{bad clock');
     assert.equal(start().open().issue,'read-failed');
     lab.restore();
     assert.equal(start().open().issue,undefined);
@@ -167,8 +172,8 @@ test('all editor mutations are validated, levels respect existing ownership and 
     const upgrade=lab.open();
     const last=LIVESTOCK.length-1;
     assert.throws(()=>lab.animal(last,'待喂'),/先扩建/);
-    upgrade.play({type:'expandBarn',cost:0,slot:3},lab.now());
-    assert.equal(upgrade.data.self.barn,3);
+    for(let i=2;i<=3;i++)upgrade.play(upgradeAction(upgrade.data.self,'large'),lab.now());
+    assert.deepEqual([upgrade.data.self.houses.small,upgrade.data.self.houses.large,upgrade.data.self.coins],[2,4,3100-140-250]);
     lab.animal(last,'未养');
     assert.ok(!lab.open().data.self.ranch.pens[last]?.owned);
     lab.animal(last,'待喂');
@@ -201,12 +206,12 @@ test('clock jumps do not harvest, change inventory or pay rewards and survive re
 });
 
 test('migration checkpoint and quarantine follow the active test farm without crossing presets',()=>{
-    const {lab,check,start}=fixture(),before='naiwa.garden.local:before-119',damaged='naiwa.garden.local:damaged-119';
+    const {lab,check,start}=fixture(),before='naiwa.garden.local:before-120',damaged='naiwa.garden.local:damaged-120';
     lab.preset('旧山羊在产');
     const original=lab.storage.read(farm);
     assert.equal(lab.storage.read(before),null);
     const book=lab.open();
-    assert.equal(book.data.self.barn,2);
+    assert.equal(book.data.self.houses.large,3);
     assert.equal(lab.storage.read(before),null);
     book.play({type:'buy',crop:0,qty:1,cost:CROPS[0].cost},lab.now());
     assert.equal(book.issue,undefined);

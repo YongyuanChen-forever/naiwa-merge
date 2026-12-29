@@ -133,7 +133,7 @@ async function mealArt(ui,spec){
     assert.equal(accepted.ranch.revision,before.ranch.revision+Number(spec.animal!==undefined));
     await tap('meals-serve',true);
     await tap('meal-toast');
-    await page.waitForFunction(()=>farm().album.small.hearts.some(h=>h.activeInHierarchy));
+    await page.waitForFunction(()=>(farm().album.small.walkers?.some(w=>w.wave.activeInHierarchy)??farm().album.small.hearts.some(h=>h.activeInHierarchy)));
     assert.equal(await page.evaluate(()=>farm().album.small.served),spec.id);
     const served=await checkpoint('03-served');
     assert.deepEqual([served.yard.done,served.yard.made,served.coins],[true,1,before.coins+spec.price]);
@@ -184,7 +184,13 @@ function audit(ui,pathName,run){
     };
     const checkpoint=async(tag)=>{
         const f=await read(),state=JSON.parse(await snapshot());
-        assert.deepEqual(state.data.self,f,'the disk snapshot must match the visible farm');
+        if(state.schemaVersion<3&&f.houses){
+            // Reading a compatible archive does not force a write. Exercise verifies
+            // both the input bytes and the two house levels on entry.
+            const {barn,...prior}=state.data.self,{houses,...visible}=f;
+            assert.deepEqual(prior,visible,'deferred schema conversion changes no assets');
+            assert.equal(houses.small,barn+1);assert.equal(houses.large,barn+1);
+        }else assert.deepEqual(state.data.self,f,'the disk snapshot must match the visible farm');
         const name=pathName+'-'+tag;
         await capture(name);
         const image=name+'-'+run.width+'.png';
@@ -265,7 +271,7 @@ async function milkPath(ui,source){
         [756+dish.price,0,0,true,1]);
     assert.ok(!(await ids()).includes('meals-serve'));
     await tap('meal-toast');
-    await page.waitForFunction(()=>farm().album.small.hearts.some(h=>h.activeInHierarchy));
+    await page.waitForFunction(()=>(farm().album.small.walkers?.some(w=>w.wave.activeInHierarchy)??farm().album.small.hearts.some(h=>h.activeInHierarchy)));
     assert.equal(await page.evaluate(()=>farm().album.small.served),dish.id);
     await checkpoint('11-served');
     assert.ok((await labels()).some(t=>t.includes(dish.name)));
@@ -492,12 +498,12 @@ function gallery(folder,report){
         }
     }
     const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-        '<title>奶家农场 1.1.19 · 操作对照</title><style>body{max-width:1240px;margin:auto;padding:4vw;color:#254634;background:#fff9ea;font:16px/1.6 system-ui,sans-serif}'+
+        '<title>奶家农场 1.1.20 · 操作对照</title><style>body{max-width:1240px;margin:auto;padding:4vw;color:#254634;background:#fff9ea;font:16px/1.6 system-ui,sans-serif}'+
         'a{color:#116344;text-decoration:none}h2{padding-top:2em;border-bottom:1px solid #dacfac}h2 a{font-size:14px}h3{margin-top:2.5em}p{max-width:780px}'+
         'nav a{display:inline-block;padding:7px 16px;background:#e1eed6;margin:3px;border-radius:10px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,43%),1fr));gap:22px 14px}'+
         '.card{display:flex;flex-direction:column;gap:3px}img{background:#e2ecda;width:100%;aspect-ratio:1/1.96;object-fit:contain;border-radius:14px}em{font-style:normal;color:#925414}'+
         '#s1024~section{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}#s1024~section img{aspect-ratio:4/3}#s768~section:not(#s1024~section) img{aspect-ratio:3/4}</style>'+
-        '<body id="top"><h1>奶家农场 1.1.19 · 操作对照</h1><p>来自独立 Chrome 环境中的 Cocos Web 运行画面。点图查看原始截图。旧档由历史代码按测试条件生成，生产等待使用模拟时钟。羊驼绒的两条结算分支分别使用同一起点的独立副本。</p>'+
+        '<body id="top"><h1>奶家农场 1.1.20 · 操作对照</h1><p>来自独立 Chrome 环境中的 Cocos Web 运行画面。点图查看原始截图。旧档由历史代码按测试条件生成，生产等待使用模拟时钟。羊驼绒的两条结算分支分别使用同一起点的独立副本。</p>'+
         '<nav>'+nav.join('')+'<a href="after/steps.json">逐步操作与余额</a></nav>'+body.join('')+'</body></html>';
     fs.writeFileSync(path.join(parent,'index.html'),html);
 }
@@ -528,7 +534,7 @@ async function main(){
                     carry=await op(audit(input,title,run),raw);
                     if(!legacy){
                         const [saved,backup]=await input.page.evaluate(([k,b])=>[JSON.parse(localStorage.getItem(k)),localStorage.getItem(b)],[key,BACK]);
-                        assert.equal(saved.schemaVersion,2);
+                        assert.equal(saved.schemaVersion,3);
                         assert.equal(backup,raw,'first migration checkpoint must survive every later write');
                     }
                 },inset);

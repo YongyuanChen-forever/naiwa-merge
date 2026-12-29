@@ -24,7 +24,7 @@ function current(name) {
     return loaded;
 }
 const { act, makeFarm, CROPS, MAX_FIELDS, INITIAL_FIELDS, MAX_SEED_BUY, DOG_COST, DOG_DURATION, BAG_COST,
-    LIVESTOCK, penOf, spareFeed, ranchQuote, husbandry, reservedProduct, sellableProduct, farmTasks, diamonds,
+    LIVESTOCK, upgradeAction, penOf, spareFeed, ranchQuote, husbandry, reservedProduct, sellableProduct, farmTasks, diamonds,
     areaLevel, areaCost, feedAdvance, order, deliveryImpact, reservedStock, extraValue, saleQuote, dailyMenu, dayOf, yieldOf } = current('FarmCore');
 const { FarmBook, validFarm, teaOf } = current('FarmBook');
 const { FARM_ORIGIN } = current('FarmOnline');
@@ -58,11 +58,11 @@ function port(raw) {
         raw, fault: '', writes: 0,
         // Auxiliary snapshots are separate keys. Faults and write counts below target the primary only.
         read(key) {
-            if (/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)) return this[key];
+            if (/^naiwa\.garden\.local:(before|damaged)-(?:11[89]|120)$/.test(key)) return this[key];
             assert.equal(key, 'naiwa.garden.local:save'); return this.raw;
         },
         write(key, text) {
-            if (/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)) { this[key] = text; return true; }
+            if (/^naiwa\.garden\.local:(before|damaged)-(?:11[89]|120)$/.test(key)) { this[key] = text; return true; }
             assert.equal(key, 'naiwa.garden.local:save');
             this.writes++;
             if (this.fault === 'reject') return false;
@@ -75,6 +75,7 @@ function port(raw) {
 function fixture(edit) {
     const data = new FarmBook(port(), T).data;
     edit(data.self);
+    for(const f of [data.self,...data.homes])delete f.houses;
     return port(JSON.stringify({ formatVersion: 1, namespace: 'naiwa.garden.local', schemaVersion: 1,
         revision: 7, appliedKeys: [], data }));
 }
@@ -86,7 +87,7 @@ test('previews, retries and a new day cannot overwrite an unreadable, malformed 
         [healthy, 'read-failed'],
         ['{"formatVersion":', 'invalid-save'],
         [JSON.stringify({ ...envelope, namespace: 'other.game' }), 'namespace-mismatch'],
-        [JSON.stringify({ ...envelope, schemaVersion: 3 }), 'future-schema'],
+        [JSON.stringify({ ...envelope, schemaVersion: 4 }), 'future-schema'],
     ]) {
         const p = port(raw), read = p.read;
         if (issue === 'read-failed') p.read = () => { throw Error('storage unavailable'); };
@@ -310,12 +311,13 @@ test('husbandry advances only on collection; each new animal requires both track
     denied(f, ranch(f, 'adopt', 2), /畜牧/, now);
     now = raise(f, 0, 1, now);
     assert.deepEqual(husbandry(f), { level: 2, xp: 0, need: 10 });
+    act(f, upgradeAction(f,'small'), now);
     const adopt = ranch(f, 'adopt', 2, now);
     denied(f, { ...adopt, cost: 94 }, /价格/, now);
     denied(f, ranch(f, 'feedAnimal', 2), /购买/, now);
     assert.equal(f.ranch.version, 1);
     act(f, adopt, now);
-    assert.deepEqual([f.coins, f.ranch.version, f.ranch.pens.length], [401, 2, 4]);
+    assert.deepEqual([f.coins, f.ranch.version, f.ranch.pens.length], [401-40, 2, 4]);
     now = raise(f, 2, 4, now);
     assert.deepEqual(husbandry(f), { level: 2, xp: 8, need: 10 });
     const young=structuredClone(f);
@@ -327,11 +329,12 @@ test('husbandry advances only on collection; each new animal requires both track
     assert.equal(now, T + 3*60000 + 5*120000);
     assert.deepEqual([f.stock[1], penOf(f, 2).stock], [15, 5]);
     assert.match(act(f, ranch(f, 'sellProduct', 2), now), /鸭蛋/);
+    act(f, upgradeAction(f,'large'), now);
     act(f, ranch(f, 'adopt', 3), now);
     const woolAt = raise(f, 3, 1, now);
     assert.equal(woolAt, now + 300000);
     assert.match(act(f, ranch(f, 'sellProduct', 3), woolAt), /羊毛/);
-    assert.deepEqual([f.stock[3], f.coins, f.level, f.xp], [19, 401+60-160+32, 3, 0]);
+    assert.deepEqual([f.stock[3], f.coins, f.level, f.xp], [19, 401-40+60-65-160+32, 3, 0]);
     assert.deepEqual(husbandry(f), { level: 3, xp: 2, need: 14 });
     assert.ok(validFarm(f));
 });
@@ -490,6 +493,7 @@ test('a new duck cannot eat reserved tomatoes; a meal level bonus cannot overflo
     const now = raise(f, 0, 3), a = take(f, now), serve = { ...a, type: 'serveMeal' };
     act(f, a, now+100);
     denied(f, serve, /校准/, now+99);
+    act(f, upgradeAction(f,'small'), now+100);
     act(f, ranch(f, 'adopt', 2, now+100), now+100);
     assert.equal(spareFeed(f, 2, now+100), 0);
     denied(f, ranch(f, 'feedAnimal', 2, now+100), /没有多余/, now+100);
@@ -1051,7 +1055,7 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
         const padded = structuredClone(old.data); padded.marketVersion=1;
         for (const farm of [padded.self,...padded.homes]) {
             assert.equal(farm.stock.length,6);
-            farm.barn=1;
+            farm.houses=makeFarm(T).houses;
             while(farm.stock.length<CROPS.length){farm.stock.push(0); farm.seeds.push(0);}
         }
         assert.deepEqual(b.data, padded);
@@ -1085,7 +1089,7 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
 
 test('invalid expanded saves and later schemas remain untouched, no reset or replacement', () => {
     for (const [version, n, code] of [[1, 17, 'invalid-save'], [1, 26, 'invalid-save'],
-        [1, 5, 'invalid-save'], [3, 16, 'future-schema']]) {
+        [1, 5, 'invalid-save'], [4, 16, 'future-schema']]) {
         const p = fixture(f => { f.plots = Array(n).fill(null); });
         const raw = p.raw = JSON.stringify({ ...JSON.parse(p.raw), schemaVersion: version });
         const b = new FarmBook(p, T);
@@ -1291,20 +1295,21 @@ test('buildings and picnic table follow the world camera independently of plot c
         lens.picnicStage = 1;
         assert.equal(at(x - 110 * scale, y + 60 * scale), null, 'empty seat on grass');
         assert.equal(at(x + 110 * scale, y + 10 * scale), null);
-        assert.equal(at(x, y + 60 * scale), 'picnic', 'first guest');
-        assert.equal(at(x + 118 * scale, y - 40 * scale), 'picnic', 'corner by the first guest');
+        assert.equal(at(x, y + 60 * scale), null, 'no invisible fixed seat over the moving guest');
+        assert.equal(at(x + 118 * scale, y - 40 * scale), 'cloth', 'blanket opens its own samples');
         lens.picnicStage = 2;
-        assert.equal(at(x - 52 * scale, y + 40 * scale), 'picnic');
-        assert.equal(at(x + 43 * scale, y + 20 * scale), 'picnic');
+        assert.equal(at(x - 52 * scale, y + 40 * scale), null);
+        assert.equal(at(x + 43 * scale, y + 20 * scale), null);
         assert.equal(at(x - 110 * scale, y + 40 * scale), null);
         lens.picnicStage = 3;
-        assert.equal(at(x, y), 'picnic');
+        assert.equal(at(x, y), null);
+        assert.equal(at(x + 65 * scale, y - 53 * scale), 'picnic', 'basket');
         assert.equal(at(-54, -263), null, 'the fish and the old table are not a button');
         assert.equal(at(x + 145 * scale, y), null);
         if (zoom > 1) assert.equal(at(x, y - 88 * scale), null, 'behind the bottom bar');
         drag(lens, 57, 190);
-        assert.equal(at(x - 86 * scale, y + 48 * scale), 'picnic', 'rabbit');
-        assert.equal(at(x + 118 * scale, y - 78 * scale), 'picnic', 'tablecloth');
+        assert.equal(at(x - 86 * scale, y + 48 * scale), null, 'no fixed rabbit seat');
+        assert.equal(at(x + 118 * scale, y - 78 * scale), 'cloth', 'tablecloth');
         assert.equal(at(x, y - 98 * scale), null);
         lens.picnicStage = null;
         checkBeds(lens);
@@ -1326,7 +1331,7 @@ test('river furniture follows each lens and never covers the blanket or fields',
         assert.equal(l.zoom, zoom);
         assert.equal(at(-116, -378), 'trellis');
         assert.equal(at(104, -378), 'lantern');
-        assert.equal(at(-75, -426), 'picnic');
+        assert.equal(at(-75, -426), 'cloth');
         assert.equal(at(130, -321), null);
         for (let i = 0; i < MAX_FIELDS; i++) assert.equal(l.at(l.center(i)), i);
     }

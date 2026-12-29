@@ -429,8 +429,8 @@ export class FarmPanels {
         }
         box(0,269,214,64,wood,19);box(0,273,211,62,gold,19);box(0,273,203,54,green,16);
         word('河畔开饭啦',0,273,180,26,milk);
-        ui.area('dinner-table',0,118,204,163,ui.cheer);
-        button('和伙伴打招呼',0,0,172,ui.cheer,milk,44,16,'','meal-toast');
+        ui.area('dinner-table',0,65,48,46,ui.cheer);
+        button('再聚一次',0,0,172,ui.cheer,milk,44,16,'','meal-toast');
         box(0,-164,355,243,wood,24);box(0,-159,354,242,'#E6A14F',24);
         box(0,-155,346,237,milk,21);
         for(const d of [-1,1])peg(g,d*151,-57);

@@ -205,6 +205,12 @@ if ($Target -eq 'wechatgame') {
   $roleBytes = ($roleFiles | Measure-Object -Property Length -Sum).Sum
   $orchardFolder = Join-Path $out 'subpackages\naiwa-orchard'
   if (@($game.subPackages | Where-Object { $_.name -eq 'naiwa-orchard' -and $_.root.TrimEnd('/') -eq 'subpackages/naiwa-orchard' }).Count -ne 1) { throw 'Farm audio bundle missing.' }
+  # The meadow uses the full painted lane and house atlas in world coordinates.
+  Add-Type -AssemblyName System.Drawing
+  $ground = [Drawing.Image]::FromFile((Join-Path $root 'assets\naiwa-orchard\big-barn.jpg'))
+  try {
+    if ($ground.Width -ne 864 -or $ground.Height -ne 1152) { throw 'Unexpected size for dual barn and entrance path.' }
+  } finally { $ground.Dispose() }
   # The village, pasture, animal and picnic textures are loaded by the same farm-only bundle.
   $farmMedia = @(Get-ChildItem -LiteralPath $orchardFolder -Recurse -File | Where-Object { $_.Extension -in '.jpg','.png','.mp3' })
   foreach ($image in @('milk-valley.jpg', 'picnic-grove.jpg', 'big-barn.jpg', 'meadow-friends.png', 'summer-harvest.png', 'barn-friends.png', 'hill-friends.png', 'barn-wings.png', 'bloom-friends.png', 'hill-harvest.png', 'yard-river.mp3', 'yard-evening.mp3')) {
