@@ -11,9 +11,9 @@ const root = resolve(__dirname, '..'), src = 'assets/scripts/physics-v2/';
 const dir = pathToFileURL(resolve(root, src)).href+'/';
 const store = 'assets/vendor/wechat-minigame-kit/src/store.js';
 const versions = {15:'d2ddcb8ef5082e514891af7352385d2f4c0333d5',16:'93b3a26fa6d58304984ed186faa100660018d0d7',
-    17:'d489ec4293e9c03cc71684d2093c5cc97e169968'};
+    17:'d489ec4293e9c03cc71684d2093c5cc97e169968',18:'7bca6ab470162651b209f9350a73647e802a16d0'};
 const T = Date.UTC(2026,0,1,1);
-const KEY = 'naiwa.garden.local:save', BACK = 'naiwa.garden.local:before-118', BAD = 'naiwa.garden.local:damaged-118';
+const KEY = 'naiwa.garden.local:save', BACK = 'naiwa.garden.local:before-119', BAD = 'naiwa.garden.local:damaged-119';
 const parse = JSON.parse, serialize = JSON.stringify;
 const seed = {type:'plant',crop:0,slot:0};
 function source(v,file) {
@@ -48,7 +48,7 @@ registerHooks({
 const clients={};
 async function load(v){
     if(clients[v])return clients[v];
-    const get=name=>import(dir+'Farm'+name+'.ts'+(v===18?'':'?historic='+v));
+    const get=name=>import(dir+'Farm'+name+'.ts'+(v===19?'':'?historic='+v));
     return clients[v]={...await get('Book'),...await get('Core'),...v===17?await get('Lab'):{}};
 }
 function memory(raw) {
@@ -93,15 +93,15 @@ function summary(raw) {
     const {revision,data:{self:f,homes}}=parse(raw);
     return [revision,f.tasks.version,f.seeds.length,homes.map(x=>x.seeds.length).join('/'),f.ranch.pens.length,f.coins].join(' ');
 }
-function refuses(old,p){
+function refuses(old,p,code='invalid-save'){
     const before=p.raw,writes=p.writes.length;
     const b=new old.FarmBook(p,T);
-    assert.equal(b.issue,'invalid-save');
+    assert.equal(b.issue,code);
     b.retry();b.play(seed,T);b.refresh(T+86400000);
-    assert.equal(b.issue,'invalid-save');
+    assert.equal(b.issue,code);
     assert.equal(p.raw,before);assert.equal(p.writes.length,writes);
 }
-module.exports={load,memory,valid,versions,BACK};
+module.exports={load,memory,valid,versions,BACK,fixture,step,refuses,T,KEY};
 if(require.main===module){
 test('1.1.15 reader independently rejects task v2, widened player, neighbour, and six-pen ranch',async()=>{
     const old=await load(15), raw=fixture(old);
@@ -140,8 +140,8 @@ test('15→isolated historical lab→15 keeps exact player text across edits, ba
     assert.ok(p.writes.length>0&&p.writes.every(k=>k.startsWith('naiwa.lab.117:')));
     assert.equal(p.raw,raw);valid(new old.FarmBook(p,T));
 });
-test('15→18, 15→16→18, 15→17→18, native 17→18 preserve original text, timers and rewards',async()=>{
-    const c=await load(18), old=await load(15), hill=await load(17);
+test('15→19, 15→16→19, 15→17→19, native 17→19 preserve original text, timers and rewards',async()=>{
+    const c=await load(19), old=await load(15), hill=await load(17);
     const p15=memory(fixture(old)), f15=new old.FarmBook(p15,T);
     f15.play({type:'claimDaily',slot:0,crop:old.dayOf(T)},T);
     assert.equal(valid(f15).tasks.gems,1);
@@ -179,8 +179,8 @@ test('15→18, 15→16→18, 15→17→18, native 17→18 preserve original text
                 assert.match(reloaded.play({type:'claimDaily',slot:0,crop:c.dayOf(T),quote:reward.key},T),/已领取/);
                 assert.equal(p.raw,paid);
             }
-            console.log((native?'17':v===15?'15':'15→'+v)+'→18',mode,summary(before),'→',summary(p.raw));
-            refuses(old,p);refuses(hill,p);
+            console.log((native?'17':v===15?'15':'15→'+v)+'→19',mode,summary(before),'→',summary(p.raw));
+            refuses(old,p,'future-schema');refuses(hill,p,'future-schema');
             reloaded.refresh(T+86400000);
             assert.equal(reloaded.issue,undefined);
             assert.equal(p.read(BACK),before);assert.equal(p.writes.filter(k=>k===BACK).length,1);
@@ -188,7 +188,7 @@ test('15→18, 15→16→18, 15→17→18, native 17→18 preserve original text
     }
 });
 test('backup unavailable, capacity, false ack, thrown and interrupted writes never replace the only good text',async()=>{
-    const c=await load(18),original=fixture(await load(15));
+    const c=await load(19),original=fixture(await load(15));
     for(const failure of ['read','quota','false','lost','discard','competing','different']){
         const p=memory(original), {read,write}=p;
         let readCount=0;
@@ -232,7 +232,7 @@ test('backup unavailable, capacity, false ack, thrown and interrupted writes nev
     }
 });
 test('only confirmed valid checkpoints may replace a known broken primary, and never grant a duplicate reward',async()=>{
-    const c=await load(18), old=await load(15), p=memory(fixture(old));
+    const c=await load(19), old=await load(15), p=memory(fixture(old));
     const prior=new old.FarmBook(p,T);
     prior.play({type:'claimDaily',slot:0,crop:old.dayOf(T)},T);
     assert.equal(valid(prior).tasks.gems,1);
@@ -262,9 +262,9 @@ test('only confirmed valid checkpoints may replace a known broken primary, and n
     assert.equal(valid(new c.FarmBook(p,T)).tasks.gems,1);
 });
 test('unknown or foreign snapshots, including future neighbours, never expose a rollback shortcut',async()=>{
-    const c=await load(18), old=fixture(await load(15));
+    const c=await load(19), old=fixture(await load(15));
     for(const [mutate,code] of [
-        [e=>e.schemaVersion=2,'future-schema'],[e=>e.namespace='other.game','namespace-mismatch'],
+        [e=>e.schemaVersion=3,'future-schema'],[e=>e.namespace='other.game','namespace-mismatch'],
         [e=>e.formatVersion=3,'invalid-save'],[e=>e.data.homes[2].barn=4,'invalid-save'],
         [e=>e.data.self.tasks.version=5,'invalid-save'],[e=>e.data.self.ranch.version=7,'invalid-save'],
     ]){
@@ -285,7 +285,7 @@ test('unknown or foreign snapshots, including future neighbours, never expose a 
 });
 
 test('an existing backup and missing primary cannot become a free new farm, or overwrite a returned primary',async()=>{
-    const c=await load(18), old=fixture(await load(15));
+    const c=await load(19), old=fixture(await load(15));
     for(const absent of [null,undefined,'']){
         const p=memory(absent);
         p.data.set(BACK,old);

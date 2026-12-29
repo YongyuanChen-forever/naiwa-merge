@@ -42,11 +42,11 @@ function memory(raw) {
         raw, fault: '', writes: 0,
         // Auxiliary snapshots are separate keys. Faults and write counts below target the primary only.
         read(key) {
-            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) return this[key];
+            if (/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)) return this[key];
             assert.equal(key, 'naiwa.garden.local:save'); return this.raw;
         },
         write(key, text) {
-            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) { this[key] = text; return true; }
+            if (/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)) { this[key] = text; return true; }
             assert.equal(key, 'naiwa.garden.local:save');
             this.writes++;
             if (this.fault === 'reject') return false;
@@ -283,14 +283,17 @@ test('all twelve seed purchases and eight actual feed/collect/sell cycles match 
         const f = makeFarm(T);
         f.seeds.fill(0);
         f.level = 15; f.coins = c.cost;
+        // Price the four harvested units separately from the initial picnic basket.
+        f.stock=reservedStock(f,T);
+        const held=f.stock[c.slot];
         const slot = (3 - c.slot % 3) % 3;
         play(f,T,{type:'buyPlant',slot,crop:c.slot,cost:c.cost});
         const ready = f.plots[slot].end;
         assert.equal(ready,T+c.time*1000);
         assert.equal(f.coins,0);
         play(f,ready,{type:'harvest',slot});
-        assert.equal(f.stock[c.slot],4);
-        play(f,ready,{type:'sell',crop:c.slot,slot:dayOf(ready),quote:saleQuote(f,ready)});
+        assert.equal(f.stock[c.slot],held+4);
+        play(f,ready,{type:'sellExtra',crop:c.slot,slot:dayOf(ready),quote:saleQuote(f,ready)});
         const net = f.coins-c.cost;
         return [c.id,c.cost,c.sell,f.xp,c.growthCoins,c.growthXp,net,Math.round(net*3600/c.time*100)/100];
     });
@@ -934,7 +937,7 @@ test('natural progression from 6 starter beds through both extensions to honey a
 test('all eight warehouse products support partial sales, stale/invalid amount protection and separate crop sales',()=>{
     const f=oldRanch(LIVESTOCK.map(a=>a.slot),63,[],LIVESTOCK.map(()=>5));
     const pens=copy(f.ranch.pens);
-    play(f,T,{type:'sellAll',quote:saleQuote(f,T)});
+    play(f,T,{type:'sellExtra',quote:saleQuote(f,T)});
     assert.deepEqual(f.ranch.pens,pens);
     for(const a of LIVESTOCK){
         const i=a.slot,quote={...ranch(f,T,'sellProduct',i),qty:2,cost:2*a.sell};

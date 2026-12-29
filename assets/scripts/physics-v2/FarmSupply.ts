@@ -1,5 +1,5 @@
 // Read-only supply, meal and reservation queries. No mutation or imports from task execution.
-import type {Farm,Meal,Pen,PicnicTask,Ticket} from './FarmCore';
+import type {Farm,Meal,Pen,PicnicTask,Ticket,Offer} from './FarmCore';
 import {CROPS,LIVESTOCK,ORIGINAL_CROPS,GROWTH_RULES as rule} from './FarmCatalog';
 const DISHES=['萝卜脆片','番茄小串','玉米烙','草莓冷杯','南瓜浓汤','西瓜冰沙'];
 const SPECIALS=[
@@ -19,8 +19,88 @@ export function issue(id:number,level:number):Ticket{
     const i=eligible[id%eligible.length].slot,qty=3+id%3;
     return {id,i,qty,price:qty*CROPS[i].sell*2+5};
 }
+// The stored ticket always retains the original request. Read the selected line
+// separately so that a preview, level-up or restart cannot reissue either price.
 export function order(f:Farm):Ticket{
-    return f.ticket?.id===f.orders?f.ticket:issue(f.orders,f.level);
+    const t=f.ticket?.id===f.orders?f.ticket:issue(f.orders,f.level);
+    if(t.route!=='guest'||!t.guest)return t;
+    const {kind,item,i,qty,price}=t.guest;
+    return {...t,kind,item,i,qty,price};
+}
+const harvests=['wheat','potato','sunflower','grape','pineapple','hami-melon'];
+const fibres=['wool','rabbit-fiber','alpaca-fiber'];
+export const guestPrice=(value:number)=>value+Math.min(18,Math.ceil(value/4)+4);
+function offer(item:string):Offer|undefined{
+    const crop=harvests.includes(item);
+    const c=crop?CROPS.find(c=>c.id===item):fibres.includes(item)?LIVESTOCK.find(a=>a.productId===item):undefined;
+    if(c)return {kind:crop?'crop':'product',item,i:c.slot,qty:1,price:guestPrice(c.sell)};
+}
+// A freshly issued ticket may skip a promised ration. Pin the skipped
+// stable IDs so verification never depends on tomorrow's daily draw.
+function nextBase(id:number,level:number,avoid:string[]){
+    const base=issue(id,level);
+    const eligible=ORIGINAL_CROPS.filter((_,i)=>CROPS[i].level<=level);
+    for(let hop=0;hop<eligible.length;hop++){
+        const i=(base.i+hop)%eligible.length;
+        if(!avoid.includes(CROPS[i].id))return {...base,i,price:base.qty*CROPS[i].sell*2+5};
+    }
+    return base;
+}
+export function validTicket(f:Farm,o:Ticket){
+    if(o.version===undefined){
+        if([o.kind,o.item,o.guest,o.level,o.route,o.avoid].some(v=>v!==undefined))return false;
+        // A legacy ticket may have been issued before a level-up.
+        return CROPS.some(c=>{
+            const t=issue(o.id,c.level);
+            return c.level<=f.level&&o.i===t.i&&o.qty===t.qty&&o.price===t.price;
+        });
+    }
+    const level=o.level??0;
+    if(o.version!==2||o.kind!=='crop'||o.id<2||!Number.isSafeInteger(level)||level<1||level>f.level)return false;
+    if(o.avoid!==undefined&&(!Array.isArray(o.avoid)||!o.avoid.length||new Set(o.avoid).size!==o.avoid.length||
+        o.avoid.some(k=>!LIVESTOCK.some(a=>a.feedId===k&&a.level<=level&&penOf(f,a.slot).owned))))return false;
+    const t=nextBase(o.id,level,o.avoid??[]);
+    if(o.i!==t.i||o.qty!==t.qty||o.price!==t.price||o.item!==CROPS[t.i].id)return false;
+    const g=o.guest;
+    if(g===undefined)return o.route==='base';
+    if(!g||o.id%3!==2||!['base','guest','returned'].includes(o.route!))return false;
+    const check=offer(g.item);
+    return !!check&&g.i===check.i&&g.qty===check.qty&&g.price===check.price&&g.kind===check.kind&&
+        (g.kind==='crop'?CROPS[g.i].level<=level:penOf(f,g.i).owned);
+}
+// A daily feed and collect for the same hungry animal only need one ration.
+function feedBudget(f:Farm,i:number,now:number){
+    const t=f.tasks;
+    if(t?.version!==2||t.day!==dayOf(now))return 0;
+    const animals=new Set<number>();
+    for(const d of t.daily){
+        if(d.claimed||d.count>=d.goal||LIVESTOCK[d.animal]?.feed!==i)continue;
+        if(d.kind==='feedAnimal'||d.kind==='collectAnimal'&&!penOf(f,d.animal).readyAt)animals.add(d.animal);
+    }
+    return animals.size;
+}
+export function guestNeed(f:Farm,g:Offer,now:number){
+    return g.kind==='product'?g.qty:reservedStock(f,now)[g.i]+feedBudget(f,g.i,now)+g.qty;
+}
+export function canSwitch(f:Farm,now:number){
+    const o=f.ticket,g=o?.guest;
+    if(!g||o?.route!=='base'||dayOf(now)<Math.max(f.day,f.yard?.day??-1,f.tasks?.day??-1))return false;
+    return (g.kind==='product'?penOf(f,g.i).stock:f.stock[g.i])>=guestNeed(f,g,now);
+}
+export function newTicket(f:Farm,now:number):Ticket{
+    if(f.orders<2)return issue(f.orders,f.level);
+    const avoid=ORIGINAL_CROPS.filter((_,i)=>feedBudget(f,i,now)>0);
+    const t=nextBase(f.orders,f.level,avoid);
+    const result:Ticket={...t,version:2,kind:'crop',item:CROPS[t.i].id,level:f.level,route:'base'};
+    if(avoid.length&&t.i!==issue(t.id,f.level).i)result.avoid=avoid;
+    if(t.id%3===2){
+        // Do not count the previous ticket, which has just been settled.
+        const next={...f,ticket:result};
+        const candidates=[...harvests,...fibres].map(offer).filter((g):g is Offer=>!!g&&
+            (g.kind==='crop'?cropOpen(f,g.i):penOf(f,g.i).owned)&&canSwitch({...next,ticket:{...result,guest:g}},now));
+        if(candidates.length)result.guest=candidates[Math.floor(t.id/3)%candidates.length];
+    }
+    return result;
 }
 export function sharedPicnic(f:Farm){
     const stage=f.picnic??0;
@@ -50,22 +130,105 @@ function choices(day:number,rank:number,sources=0){
     if(sources)menu.push(special(day,sources));
     return menu;
 }
+// Stable wire IDs, distinct from art indices and the pre-119 two-bit menu.
+const keys=['radish-crisps','tomato-skewers','corn-cakes','berry-cup','pumpkin-soup','melon-ice',
+    'tomato-egg','corn-milk','custard','potato-duck','goat-porridge','grape-honey','melon-platter'];
+const signatures=[
+    {id:9,name:'土豆煎鸭蛋',crops:['potato'],product:'duck-egg',xp:14},
+    {id:10,name:'麦香羊奶粥',crops:['wheat'],product:'goat-milk',xp:16},
+    {id:11,name:'蜂蜜葡萄杯',crops:['grape'],product:'honey',xp:18},
+    {id:12,name:'蜜瓜果盘',crops:['hami-melon','pineapple'],product:'',xp:20},
+];
+export function signatureDish(id:number):Meal{
+    const spec=signatures.find(d=>d.id===id)!;
+    const needs=spec.crops.map(k=>({i:CROPS.findIndex(c=>c.id===k),qty:1}));
+    const products=spec.product?[{i:LIVESTOCK.findIndex(a=>a.productId===spec.product),qty:1}]:[];
+    const value=needs.reduce((v,c)=>v+CROPS[c.i].sell,0)+products.reduce((v,p)=>v+LIVESTOCK[p.i].sell,0);
+    return {name:spec.name,id,recipeId:keys[id],needs,...(products.length?{products}:{}),
+        price:value+Math.ceil(value/2)+12,xp:spec.xp};
+}
+type Yard=NonNullable<Farm['yard']>;
+export function lockMenu(y:Yard,menu:Meal[],pick:number){
+    y.version=2;y.recipeId=keys[menu[pick].id];
+    if(menu[2])y.specialId=keys[menu[2].id];
+}
+function locked(y:Yard){
+    const list=choices(y.day,y.rank,y.sources);
+    if(y.version===2&&y.specialId){
+        const id=keys.indexOf(y.specialId);
+        if(id>=9)list[2]=signatureDish(id);
+    }
+    return list;
+}
+export function validMenu(f:Farm,y:Yard){
+    if(y.version===undefined)return y.recipeId===undefined&&y.specialId===undefined&&y.pick<=(y.sources?2:1);
+    if(y.version!==2||y.pick<0||y.pick>2||y.specialId!==undefined&&keys.indexOf(y.specialId)<6)return false;
+    if(y.sources&&y.specialId!==keys[special(y.day,y.sources).id])return false;
+    if(!y.sources&&y.specialId!==undefined&&keys.indexOf(y.specialId)<9)return false;
+    const menu=locked(y),dish=menu[y.pick];
+    return !!dish&&keys[dish.id]===y.recipeId&&menu.every(m=>m.needs.every(c=>cropOpen(f,c.i))&&
+        (m.products??[]).every(p=>penOf(f,p.i).owned));
+}
+export function mealSafe(f:Farm,m:Meal,now:number){
+    const keep=reservedStock(f,now);
+    return m.needs.every(c=>{
+        const feed=feedBudget(f,c.i,now);
+        return !feed||f.stock[c.i]-keep[c.i]-c.qty>=feed;
+    });
+}
+function recommend(f:Farm,now:number,rank:number){
+    const day=dayOf(now),menu=choices(day,rank,mealSources(f)),classic=menu[2];
+    // No accepted meal here. Only the warehouse and picnic can already be holding ingredients.
+    const keep=reservedStock(f,now);
+    const free=(i:number)=>(f.stock[i]??0)-keep[i]-feedBudget(f,i,now);
+    const safe=(m:Meal)=>mealSafe(f,m,now);
+    const ready=(m:Meal)=>m.needs.every(c=>free(c.i)>=c.qty)&&
+        (m.products??[]).every(p=>penOf(f,p.i).stock>=p.qty);
+    const cutoff=(day+1)*86400000-28800000-15000;
+    // Count each usable bed only once. Do not promise a pair of fruit
+    // when the second seed would take the balance below zero.
+    const beds=f.plots.map(p=>p?Math.max(p.end,now):now).sort((a,b)=>a-b);
+    const dishes:Meal[]=[];
+    for(const d of signatures){
+        if(d.crops.some(k=>!CROPS.some(c=>c.id===k&&cropOpen(f,c.slot)))||
+            d.product&&!LIVESTOCK.some(p=>p.productId===d.product&&penOf(f,p.slot).owned))continue;
+        const m=signatureDish(d.id);
+        if(!safe(m))continue;
+        const waiting=m.needs.filter(c=>free(c.i)<c.qty&&!f.plots.some(p=>p?.crop===c.i&&p.end<=cutoff));
+        if(waiting.length===m.needs.length)continue;
+        let cost=0;
+        const canGrow=waiting.sort((a,b)=>CROPS[b.i].time-CROPS[a.i].time).every(({i},k)=>{
+            if(!f.seeds[i])cost+=CROPS[i].cost;
+            return cost<=f.coins&&beds[k]+CROPS[i].time*1000<=cutoff;
+        });
+        const canRaise=(m.products??[]).every(p=>{
+            const pen=penOf(f,p.i),a=LIVESTOCK[p.i];
+            return pen.stock>=p.qty||(pen.readyAt?pen.readyAt<=cutoff:
+                free(a.feed)>Number(m.needs.some(c=>c.i===a.feed))&&now+a.time*1000<=cutoff);
+        });
+        if(canGrow&&canRaise)dishes.push(m);
+    }
+    if(classic&&!safe(classic))menu.pop();
+    if(!dishes.length)return menu;
+    const pool=dishes.filter(ready);
+    if(classic&&safe(classic)&&ready(classic))pool.push(classic);
+    if(!pool.length)pool.push(...dishes,...(menu[2]?[menu[2]]:[]));
+    menu[2]=pool[day%pool.length];
+    return menu;
+}
 export function dailyMenu(f:Farm,now:number){
-    const day=dayOf(now),y=f.yard,blocked=day<Math.max(y?.day??-1,f.day);
+    const day=dayOf(now),y=f.yard,blocked=day<Math.max(y?.day??-1,f.day,f.tasks?.day??-1);
     const current=y&&y.day===day?y:null;
-    const sources=current&&current.pick>=0?current.sources:mealSources(f);
-    return {day,choices:choices(day,current?.rank||Math.min(5,f.level),sources),
+    return {day,choices:current&&current.pick>=0?locked(current):recommend(f,now,Math.min(5,f.level)),
         pick:current?.pick??-1,done:current?.done??false,blocked};
 }
 export function reservedMeal(f:Farm,now?:number){
     const y=f.yard;
-    // Time rollback cannot let an extra-sale silently consume the later day's reservation.
-    if(y&&y.pick>=0&&!y.done&&(now===undefined||dayOf(now)<=y.day))
-        return choices(y.day,y.rank,y.sources)[y.pick];
+    if(y&&y.pick>=0&&!y.done&&(now===undefined||dayOf(now)<=y.day))return locked(y)[y.pick];
 }
 export function reservedStock(f:Farm,now?:number){
     const keep=CROPS.map(()=>0),o=order(f);
-    keep[o.i]=o.qty;
+    if(o.kind!=='product')keep[o.i]=o.qty;
     const task=PICNIC[f.picnic??0];
     if(task&&!sharedPicnic(f))for(const {i,qty} of task.needs)keep[i]+=qty;
     for(const {i,qty} of reservedMeal(f,now)?.needs??[])keep[i]+=qty;

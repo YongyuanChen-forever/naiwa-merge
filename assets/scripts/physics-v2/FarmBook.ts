@@ -7,7 +7,7 @@ import {act,type Action,makeFarm,cropAt,type Farm,CROPS,LIVESTOCK,migrateBarn,va
 export const LOCALS=['奶兔','奶狗','奶蛙'];
 interface Visit {who:number;kind:'water'|'steal';crop:number;at:number}
 interface Tea {mask:number;rounds:number;day:number;events:Visit[]}
-interface Village {self:Farm; homes:Farm[]; season:number; visit:number; tea?:Tea;seenAt?:number}
+interface Village {marketVersion?:1;self:Farm; homes:Farm[]; season:number; visit:number; tea?:Tea;seenAt?:number}
 const natural=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const all=(1<<LOCALS.length)-1;
 // Local-only progress. Older saves do not get stamps from activity text or total pick counts.
@@ -104,16 +104,41 @@ function tendHomes(v:Village,now:number,viewing:number,commit:boolean){
     return false;
 }
 const namespace='naiwa.garden.local';
-const primary=namespace+':save',checkpoint=namespace+':before-118',quarantine=namespace+':damaged-118';
+const primary=namespace+':save',checkpoint=namespace+':before-119',quarantine=namespace+':damaged-119';
+const legacyCheckpoint=namespace+':before-118';
+const schemaVersion=2;
+// The kit writes upgraded schemas during load. Project a v1 envelope *only in
+// memory* so reading still costs no revision and never touches a player's save.
+// Keep the original text outside this projection for backup and conflict checks.
+// V2 writes make 1.1.18 and older readers stop before interpreting a new offer.
+function forReader(raw:unknown){
+    if(typeof raw!=='string'||!raw)return raw;
+    let save:{schemaVersion?:unknown;data?:{marketVersion?:unknown}}|null;
+    try{save=JSON.parse(raw);}catch{return raw;}
+    if(save?.schemaVersion!==1)return raw;
+    if(save.data&&typeof save.data==='object'&&!Array.isArray(save.data)&&save.data.marketVersion===undefined)
+        save.data.marketVersion=1;
+    return JSON.stringify({...save,schemaVersion});
+}
+// A newer checkpoint must not be silently bypassed when unreadable. Select the
+// earlier release only if no 1.1.19 checkpoint has ever been written here.
+function checkpointText(storage:StoragePort){
+    const latest=storage.read(checkpoint);
+    return latest==null||latest===''?storage.read(legacyCheckpoint):latest;
+}
 const farms=(v:Village)=>[v.self,...v.homes];
 function checked(raw:unknown):Village{
     const v=raw as Village;
-    if(!v||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
+    if(!v||v.marketVersion!==1||!validFarm(v.self)||!natural(v.season)||!natural(v.visit)||!Array.isArray(v.homes)||
         v.homes.length!==LOCALS.length||!v.homes.every(validFarm)||!validTea(v))throw Error('本地农场存档异常');
     // The store supplies a private copy. A preview alone never writes a migration.
     for(const farm of farms(v)){
         while(farm.stock.length<CROPS.length){farm.seeds.push(0);farm.stock.push(0);}
         migrateBarn(farm);
+        // The pre-ticket reader used the level BEFORE playing. Freeze that
+        // price on this private copy for every household, including neighbours.
+        farm.ticket??=order(farm);
+        farm.picnic??=0;
     }
     return v;
 }
@@ -127,10 +152,13 @@ function preserve(storage:StoragePort,key:string,raw:string){
 function recoverable(raw:string){
     let e:{namespace?:unknown;formatVersion?:unknown;schemaVersion?:unknown;data?:Village}|null;
     try{ e=JSON.parse(raw); }catch{return true;}
-    if(!e||e.namespace!==namespace||e.schemaVersion!==1||e.formatVersion!==1)return false;
+    if(!e||e.namespace!==namespace||(e.schemaVersion!==1&&e.schemaVersion!==schemaVersion)||e.formatVersion!==1)return false;
     const v=e.data;
-    if(!v||!Array.isArray(v.homes)||v.homes.length>LOCALS.length)return false;
+    if(!v||((e.schemaVersion===schemaVersion||v.marketVersion!==undefined)&&v.marketVersion!==1)||
+        !Array.isArray(v.homes)||v.homes.length>LOCALS.length)return false;
     return farms(v).every(f=>!f||(
+        (f.ticket?.version===undefined||f.ticket.version===2)&&
+        (f.yard?.version===undefined||f.yard.version===2)&&
         (f.tasks===undefined||f.tasks?.version===1||f.tasks?.version===2)&&
         (f.ranch===undefined||f.ranch?.version===1||f.ranch?.version===2)&&
         (f.barn===undefined||natural(f.barn)&&f.barn<=3)&&
@@ -142,13 +170,14 @@ export class FarmBook {
     private storage:StoragePort;
     private observed?:string|null;
     private missing=false;
+    private opening=true;
     private before?:string;
     private backupFailed=false;
     private recovery?:{damaged:string|undefined|null;original:string;replacement:string};
     data:Village;
     constructor(storage:StoragePort,now:number){
         this.storage=storage;
-        const initial=()=>({self:makeFarm(now),homes:LOCALS.map((_,i)=>neighbor(i,now)),season:now,visit:now});
+        const initial=():Village=>({marketVersion:1,self:makeFarm(now),homes:LOCALS.map((_,i)=>neighbor(i,now)),season:now,visit:now});
         const guarded:StoragePort={
             read:key=>{
                 this.missing=false;
@@ -156,13 +185,15 @@ export class FarmBook {
                 this.observed=typeof raw==='string'||raw===null?raw:undefined;
                 if(raw===undefined||raw===null||raw===''){
                     // A partial loss of storage must not initialize a new farm over a known migration.
-                    const backup=storage.read(checkpoint);
+                    const backup=checkpointText(storage);
                     if(backup!==undefined&&backup!==null&&backup!==''){
                         this.missing=true;
                         throw Error('Missing active farm');
                     }
                 }
-                return raw;
+                // Never normalize a competing writer's bytes. Even a re-encoded
+                // v1 snapshot must reach the kit as a conflict before we back up.
+                return this.opening||this.before===raw?forReader(raw):raw;
             },
             write:(key,text)=>{
                 // The kit has compared its baseline with the primary. Verify the original bytes
@@ -176,21 +207,21 @@ export class FarmBook {
                 return storage.write(key,text);
             },
         };
-        this.store=kit.createSaveStore<Village>({storage:guarded,namespace,schemaVersion:1,initial,validate:checked});
+        this.store=kit.createSaveStore<Village>({storage:guarded,namespace,schemaVersion,initial,validate:checked});
         this.data=this.store.load().snapshot?.data??initial();
         this.afterLoad();
     }
     private afterLoad(){
+        this.opening=false;
         this.before=undefined;
         this.recovery=undefined;
         const raw=this.observed;
         if(raw&&!this.issue){
             // The primary has already passed both envelope and village validation.
-            const v=JSON.parse(raw).data as Village;
-            if(farms(v).some(f=>f.barn===undefined))this.before=raw;
+            if(JSON.parse(raw).schemaVersion===1)this.before=raw;
         }else if(this.missing||this.issue==='invalid-save'&&raw&&recoverable(raw)){
             try{
-                const original=this.storage.read(checkpoint);
+                const original=checkpointText(this.storage);
                 if(typeof original!=='string'||!original)return;
                 const replacement=this.validateBackup(original);
                 if(replacement)this.recovery={damaged:raw,original,replacement};
@@ -198,7 +229,7 @@ export class FarmBook {
         }
     }
     private validateBackup(raw:string){
-        const safe=kit.createSaveStore<Village>({storage:{read:()=>raw,write:()=>false},namespace,schemaVersion:1,
+        const safe=kit.createSaveStore<Village>({storage:{read:()=>forReader(raw),write:()=>false},namespace,schemaVersion,
             initial:()=>{throw Error('missing checkpoint');},validate:checked});
         const {snapshot,status}=safe.load();
         if(status!=='loaded'||!snapshot||snapshot.revision===Number.MAX_SAFE_INTEGER)return;
@@ -210,9 +241,9 @@ export class FarmBook {
         const r=this.recovery,s=this.storage;
         if(!r||!this.missing&&this.issue!=='invalid-save')return false;
         try{
-            if(s.read(primary)!==r.damaged||s.read(checkpoint)!==r.original||
+            if(s.read(primary)!==r.damaged||checkpointText(s)!==r.original||
                 this.validateBackup(r.original)!==r.replacement||r.damaged&&!preserve(s,quarantine,r.damaged)||
-                s.read(checkpoint)!==r.original||s.read(primary)!==r.damaged)return false;
+                checkpointText(s)!==r.original||s.read(primary)!==r.damaged)return false;
             try{s.write(primary,r.replacement);}catch{/* A lost acknowledgement is checked by reloading. */}
             this.retry();
             return !this.issue&&this.observed===r.replacement;
@@ -232,8 +263,11 @@ export class FarmBook {
         this.update(v=>{v.seenAt=event.at;return '';});
     }
     retry(){
+        // Retry either persists the exact pending intent or opens a fresh snapshot.
+        this.opening=this.store.getIssue()?.code!=='save-failed';
         this.backupFailed=false;
         const result=this.issue==='conflict'?this.store.discardPendingAndReload():this.store.retry();
+        this.opening=false;
         if(result.snapshot)this.data=result.snapshot.data;
         if(result.status==='committed')this.before=undefined;
         else if(!result.snapshot||!result.issue)this.afterLoad();
@@ -243,8 +277,6 @@ export class FarmBook {
         if(this.issue||!snap)return '请先恢复存档';
         let msg='';
         const r=this.store.transact(snap.revision,v=>{
-            // Additive migration: the store runs this inside the draft, never on read.
-            v.self.ticket??=order(v.self);v.self.picnic??=0;
             msg=fn(v);return {status:'garden',state:v,changed:true};
         });
         if(r.status==='committed')this.before=undefined;

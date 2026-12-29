@@ -58,11 +58,11 @@ function port(raw) {
         raw, fault: '', writes: 0,
         // Auxiliary snapshots are separate keys. Faults and write counts below target the primary only.
         read(key) {
-            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) return this[key];
+            if (/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)) return this[key];
             assert.equal(key, 'naiwa.garden.local:save'); return this.raw;
         },
         write(key, text) {
-            if (/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)) { this[key] = text; return true; }
+            if (/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)) { this[key] = text; return true; }
             assert.equal(key, 'naiwa.garden.local:save');
             this.writes++;
             if (this.fault === 'reject') return false;
@@ -86,7 +86,7 @@ test('previews, retries and a new day cannot overwrite an unreadable, malformed 
         [healthy, 'read-failed'],
         ['{"formatVersion":', 'invalid-save'],
         [JSON.stringify({ ...envelope, namespace: 'other.game' }), 'namespace-mismatch'],
-        [JSON.stringify({ ...envelope, schemaVersion: 2 }), 'future-schema'],
+        [JSON.stringify({ ...envelope, schemaVersion: 3 }), 'future-schema'],
     ]) {
         const p = port(raw), read = p.read;
         if (issue === 'read-failed') p.read = () => { throw Error('storage unavailable'); };
@@ -977,12 +977,11 @@ test('different confirmed sales respect the scope shown, even with reserved picn
     act(f, sale(f, 'sellExtra'), T);
     assert.deepEqual(f.stock, [3, 2, 10, ...Array(CROPS.length - 3).fill(0)]);
     assert.equal(f.coins, before + value);
-    act(f, sale(f, 'sell', 2), T);
-    assert.deepEqual(f.stock, [3, 2, 0, ...Array(CROPS.length - 3).fill(0)]);
-    assert.equal(f.coins, before + value + 70);
-    act(f, sale(f, 'sellAll'), T);
-    assert.equal(f.coins, before + value + 84);
-    assert.ok(f.stock.every(n => n === 0));
+    // The old “sell even held stock” controls cannot bypass another commitment.
+    denied(f, sale(f,'sell',2), /预留/);
+    denied(f, sale(f,'sellAll'), /预留/);
+    assert.deepEqual(f.stock,[3,2,10,...Array(CROPS.length - 3).fill(0)]);
+    assert.equal(f.coins,before+value);
 });
 
 test('six starter plots expand to twenty-five along the original level and cost curves, never a twenty-sixth', () => {
@@ -1049,7 +1048,7 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
         const { p, old, Previous } = previousSave(initial), raw = p.raw;
         const b = new FarmBook(p, T);
         assert.equal(b.issue, undefined);
-        const padded = structuredClone(old.data);
+        const padded = structuredClone(old.data); padded.marketVersion=1;
         for (const farm of [padded.self,...padded.homes]) {
             assert.equal(farm.stock.length,6);
             farm.barn=1;
@@ -1066,14 +1065,14 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
         b.play(seed(limit - 1), T + 22);
         const now = T + 30022, saved = p.raw;
         const downgraded = new Previous(p, now);
-        assert.equal(downgraded.issue, 'invalid-save');
+        assert.equal(downgraded.issue, 'future-schema');
         assert.match(downgraded.play({ type: 'daily' }, now), /恢复存档/);
         downgraded.retry();
         downgraded.refresh(T + 86400000);
         old.play({ type: 'daily' }, now);
         assert.equal(old.issue, 'conflict');
         old.retry();
-        assert.equal(old.issue, 'invalid-save');
+        assert.equal(old.issue, 'future-schema');
         assert.equal(p.raw, saved);
         const reopened = new FarmBook(p, now);
         assert.deepEqual(reopened.data, b.data);
@@ -1086,7 +1085,7 @@ for (const [initial, limit] of [[6, 10], [9, 16], [9, 25]]) {
 
 test('invalid expanded saves and later schemas remain untouched, no reset or replacement', () => {
     for (const [version, n, code] of [[1, 17, 'invalid-save'], [1, 26, 'invalid-save'],
-        [1, 5, 'invalid-save'], [2, 16, 'future-schema']]) {
+        [1, 5, 'invalid-save'], [3, 16, 'future-schema']]) {
         const p = fixture(f => { f.plots = Array(n).fill(null); });
         const raw = p.raw = JSON.stringify({ ...JSON.parse(p.raw), schemaVersion: version });
         const b = new FarmBook(p, T);
@@ -1393,6 +1392,8 @@ test('a missing ingredient still growing on the last plot never suggests buying 
     assert.equal(mixed.unsown, 0);
     assert.equal(kitchenPlan(f, meal, T + 5000).waiting, undefined);
     f.stock[0] = 2;
+    assert.equal(kitchenPlan(f,meal,T).next.slot,7,'the first picnic already holds three carrots');
+    f.stock[0] = 5;
     assert.equal(kitchenPlan(f, meal, T).next.slot, 24);
     f.stock[3] = 3;
     assert.equal(kitchenPlan(f, meal, T).next, undefined);

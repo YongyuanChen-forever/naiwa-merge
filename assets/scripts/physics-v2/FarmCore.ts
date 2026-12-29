@@ -1,5 +1,5 @@
-import {PICNIC,dayOf,issue,order,sharedPicnic,mealSources,dailyMenu,reservedMeal,reservedStock,emptyPen,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
-export {PICNIC,dayOf,order,sharedPicnic,dailyMenu,reservedStock,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
+import {newTicket,validTicket,validMenu,lockMenu,canSwitch,mealSafe,PICNIC,dayOf,issue,order,sharedPicnic,mealSources,dailyMenu,reservedMeal,reservedStock,emptyPen,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
+export {canSwitch,guestNeed,mealSafe,PICNIC,dayOf,order,sharedPicnic,dailyMenu,reservedStock,penOf,spareFeed,ranchOpen,cropOpen} from './FarmSupply';
 // Shared, server-clocked rules. Callers commit a snapshot only after the entire action succeeds.
 export const INITIAL_FIELDS=6,MAX_FIELDS=25;
 export const MAX_SEED_BUY=99,BAG_COST=1,DOG_COST=30,DOG_DURATION=3600000;
@@ -17,11 +17,17 @@ export interface Plant {
     cared:boolean; taken:string[];
     visibleAt?:number; // Local neighbor's first ripe display for this planting.
 }
-export interface Ticket {id:number;i:number;qty:number;price:number}
+export interface Offer {kind:'crop'|'product';item:string;i:number;qty:number;price:number}
+export interface Ticket {
+    id:number;i:number;qty:number;price:number;
+    version?:2;kind?:Offer['kind'];item?:string;level?:number;
+    avoid?:string[];guest?:Offer;route?:'base'|'guest'|'returned';
+}
 export interface PicnicTask {needs:readonly {i:number;qty:number}[];price:number;xp:number}
-export interface Meal extends PicnicTask {name:string;id:number;products?:readonly {i:number;qty:number}[]}
+export interface Meal extends PicnicTask {recipeId?:string;name:string;id:number;products?:readonly {i:number;qty:number}[]}
 interface Yard {
     day:number;pick:number;rank:number;done:boolean;
+    version?:2;recipeId?:string;specialId?:string;
     sources?:number; // Egg/milk availability when the order was accepted. Older orders had two choices.
     made:number;owned:number[];styles:number[];
 }
@@ -61,12 +67,7 @@ export function validOrders(f:Farm):boolean{
     const o=f.ticket,stage=f.picnic;
     if(!o||o.id!==f.orders||stage===undefined||!Number.isInteger(stage)||stage<0||stage>PICNIC.length||
         f.orders<Math.min(2,stage))return false;
-    // A ticket may have been issued before a level-up. Its price must still be authentic.
-    return CROPS.some(c=>{
-        if(c.level>f.level)return false;
-        const t=issue(o.id,c.level);
-        return o.i===t.i&&o.qty===t.qty&&o.price===t.price;
-    });
+    return validTicket(f,o);
 }
 export function decorOpen(f:Farm,slot:number){
     return Number.isInteger(slot)&&slot>=0&&slot<DECOR.length&&(f.picnic??0)+(f.yard?.made??0)>slot;
@@ -81,11 +82,11 @@ export function validYard(f:Farm){
     if(y===undefined)return true;
     if(!y||!Number.isInteger(y.day)||y.day<0||y.day>dayOf(Number.MAX_SAFE_INTEGER)||y.day<f.day||
         !Number.isInteger(y.made)||y.made<0||y.made>y.day+Number(y.done)||typeof y.done!=='boolean'||
-        !Number.isInteger(y.pick)||y.pick< -1||y.pick>(y.sources?2:1)||!Number.isInteger(y.rank)||
+        !Number.isInteger(y.pick)||y.pick< -1||!Number.isInteger(y.rank)||
         (y.pick<0?y.rank!==0||y.done:y.rank<1||y.rank>Math.min(5,f.level))||y.done&&y.made===0||
         (y.sources!==undefined&&(y.pick<0||!Number.isInteger(y.sources)||y.sources<1||y.sources>3||
             (y.sources&mealSources(f))!==y.sources||y.sources>=2&&y.rank<2))||
-        !Array.isArray(y.owned)||!Array.isArray(y.styles)||y.owned.length!==3||y.styles.length!==3)return false;
+        !validMenu(f,y)||!Array.isArray(y.owned)||!Array.isArray(y.styles)||y.owned.length!==3||y.styles.length!==3)return false;
     return DECOR.every((_,slot)=>{
         const bits=y.owned[slot],i=y.styles[slot];
         if(!Number.isInteger(bits)||bits<0||bits>7||!Number.isInteger(i)||i<0||i>2)return false;
@@ -122,13 +123,17 @@ function mealAction(f:Farm,a:Action,now:number){
     const dish=menu.choices[pick];
     if(a.type==='takeMeal'){
         requireRule(menu.pick<0,'今天已经接过单了');
+        requireRule(mealSafe(f,dish,now),'给今日喂养留一份，先去喂食');
         mealProducts(f,dish,now,false);
         const y=advanceYard(f,now);y.rank=Math.min(5,f.level);y.pick=pick;
-        if(menu.choices.length>2)y.sources=mealSources(f);
+        lockMenu(y,menu.choices,pick);
+        if(menu.choices[2]&&menu.choices[2].id<9)y.sources=mealSources(f);
         return note(f,'今日接单 · '+dish.name);
     }
     requireRule(menu.pick===pick,'请先接下这份订单');
     for(const c of dish.needs)requireRule(f.stock[c.i]>=c.qty,'仓库里的'+CROPS[c.i].name+'还不够');
+    for(const p of dish.products??[])requireRule(penOf(f,p.i).stock>=p.qty,'牧场的'+LIVESTOCK[p.i].product+'还不够');
+    requireRule(canDeliver(f,'serveMeal',now),'食材还不够，请先补货');
     const bonus=f.xp+dish.xp>=nextXp(f.level)?LEVEL_BONUS:0;
     requireRule(Number.isSafeInteger(f.coins+dish.price+bonus),'金币数量超出上限');
     mealProducts(f,dish,now,true);
@@ -153,13 +158,12 @@ function styleAction(f:Farm,slot:number,i:number,buy:boolean,now:number){
     y.styles[slot]=i;
     return note(f,'换上新'+DECOR[slot]+(buy?'，金币 -'+cost:''));
 }
-// All explicit deliveries have equal priority. If the same crop is
-// promised twice, let the player choose which order gets it first.
+// A shortage points to the missing ingredient without spending another reservation.
 export function deliveryImpact(f:Farm,kind:string,now:number){
     const meal=reservedMeal(f,now),picnic=PICNIC[f.picnic??0],ticket=order(f);
     const shared=sharedPicnic(f);
     const tasks=[
-        {name:shared?'野餐单':'仓库订单',needs:[ticket],selected:kind==='order'||shared&&kind==='picnic'},
+        {name:shared?'野餐单':'仓库订单',needs:ticket.kind==='product'?[]:[ticket],selected:kind==='order'||shared&&kind==='picnic'},
         {name:'野餐单',needs:shared?[]:picnic?.needs??[],selected:kind==='picnic'&&!shared},
         {name:meal?.name??'今日餐单',needs:meal?.needs??[],selected:kind==='serveMeal'}
     ];
@@ -173,7 +177,8 @@ export function deliveryImpact(f:Farm,kind:string,now:number){
     return {name:task.name,names,deficits};
 }
 export function reservedProduct(f:Farm,i:number,now:number){
-    return reservedMeal(f,now)?.products?.find(p=>p.i===i)?.qty??0;
+    const o=order(f);
+    return (o.kind==='product'&&o.i===i?o.qty:0)+(reservedMeal(f,now)?.products?.find(p=>p.i===i)?.qty??0);
 }
 export function sellableProduct(f:Farm,i:number,now:number){
     return Math.max(0,penOf(f,i).stock-reservedProduct(f,i,now));
@@ -282,7 +287,7 @@ function ranchAction(f:Farm,a:Action,i:number,now:number){
 // Equal totals can hide a different order, reservation or item mix.
 export function saleQuote(f:Farm,now:number):string{
     const o=order(f),y=f.yard;
-    return JSON.stringify([dayOf(now),o.id,o.i,o.qty,o.price,f.picnic??0,y?.day,y?.pick,y?.rank,y?.done,
+    return JSON.stringify([dayOf(now),o.id,o.i,o.qty,o.price,o.kind,o.route,o.guest,o.guest?.kind==='product'?f.ranch?.revision:0,y?.recipeId,f.picnic??0,y?.day,y?.pick,y?.rank,y?.done,
         f.stock,reservedStock(f,now),CROPS.map(c=>c.sell)]);
 }
 function sell(f:Farm,a:Action,now:number){
@@ -291,6 +296,7 @@ function sell(f:Farm,a:Action,now:number){
     requireRule(a.slot===undefined||a.slot===dayOf(now),'已换日，请核对预留后再卖');
     requireRule(a.quote===saleQuote(f,now),'库存或订单已更新，请重新核价');
     const extra=a.type==='sellExtra',keep=reservedStock(f,now);
+    requireRule(extra||!keep.some((n,k)=>n&&f.stock[k]&&(!single||i===k)),'只能出售预留之外的余量');
     const qty=f.stock.map((n,k)=>single&&k!==i?0:extra?Math.max(0,n-keep[k]):n);
     const amount=qty.reduce((sum,n,k)=>sum+n*CROPS[k].sell,0);
     requireRule(amount>0,extra?'已为各项订单留货，暂无多余收成':single?'仓库里没有'+CROPS[i].name:'仓库还没有收成');
@@ -299,19 +305,45 @@ function sell(f:Farm,a:Action,now:number){
     f.coins+=amount;
     return note(f,'出售'+(extra?'多余':'')+(single?CROPS[i].name:extra?'收成':'全部收成')+'，金币 +'+amount);
 }
-function deliver(f:Farm,a:Action){
+export function canDeliver(f:Farm,kind:'order'|'picnic'|'serveMeal',now:number){
+    const o=order(f),needs=reservedStock(f,now);
+    if(kind==='order'&&o.kind==='product')return penOf(f,o.i).stock>=reservedProduct(f,o.i,now);
+    const task=kind==='order'?{needs:[o],products:undefined}:kind==='picnic'?
+        {...PICNIC[f.picnic??0],products:undefined}:reservedMeal(f,now);
+    return !!task?.needs&&task.needs.every(n=>f.stock[n.i]>=needs[n.i])&&
+        (task.products??[]).every(p=>penOf(f,p.i).stock>=reservedProduct(f,p.i,now));
+}
+function changeOrder(f:Farm,a:Action,now:number){
+    const o=f.ticket;
+    requireRule(o?.version===2&&o.guest&&a.slot===o.id&&a.quote===saleQuote(f,now),'订单已更新，请重新查看');
+    requireRule(dayOf(now)>=taskDate(f),'请校准设备日期');
+    const back=a.type==='returnOrder';
+    if(back)requireRule(o.route==='guest','已回到原单');
+    else requireRule(canSwitch(f,now),'余量不足，请保留原单');
+    o.route=back?'returned':'guest';
+    return note(f,back?'已回到原单':'已为熟客留货');
+}
+function deliver(f:Farm,a:Action,now:number){
     const stage=f.picnic??0,o=order(f),shared=sharedPicnic(f);
     const party=a.type==='picnic';
     if(party)requireRule(a.slot===stage&&stage<PICNIC.length,'这份野餐已经交付');
-    else requireRule(a.slot===undefined||a.slot===o.id,'订单已更新，请重新查看');
+    else requireRule(a.slot===o.id&&(!o.version||a.quote===saleQuote(f,now)),'订单已更新，请重新查看');
+    requireRule(dayOf(now)>=taskDate(f),'请校准设备日期');
     const task=party?PICNIC[stage]:{needs:[o],price:o.price,xp:6};
-    // Check all ingredients before debiting anything, including the two-crop finale.
-    for(const {i,qty} of task.needs)requireRule(f.stock[i]>=qty,'仓库里的'+CROPS[i].name+'还不够');
-    for(const {i,qty} of task.needs)f.stock[i]-=qty;
+    const product=!party&&o.kind==='product';
+    if(!product)for(const {i,qty} of task.needs)requireRule(f.stock[i]>=qty,'仓库里的'+CROPS[i].name+'还不够');
+    requireRule(canDeliver(f,party?'picnic':'order',now),'其他单子已预留，请先补货');
+    requireRule(Number.isSafeInteger(f.coins+task.price+Number(f.xp+task.xp>=nextXp(f.level))*LEVEL_BONUS),'金币数量超出上限');
+    if(product){
+        const r=f.ranch!;
+        requireRule(now>=r.at&&Number.isSafeInteger(r.revision+1),'请核对牧场时间与库存');
+        r.pens[o.i].stock-=o.qty;r.revision++;r.at=now;
+    }else for(const {i,qty} of task.needs)f.stock[i]-=qty;
     f.coins+=task.price;earn(f,task.xp);
-    if(!party||shared)f.ticket=issue(++f.orders,f.level);
     if(party||shared)f.picnic=stage+1;
-    const label=party||shared?['奶兔的萝卜篮','奶狗的番茄盘','奶蛙的玉米沙拉'][stage]:CROPS[o.i].name+'订单';
+    if(!party||shared){f.orders++;f.ticket=newTicket(f,now);}
+    const label=party||shared?['奶兔的萝卜篮','奶狗的番茄盘','奶蛙的玉米沙拉'][stage]:
+        (product?LIVESTOCK[o.i].product:CROPS[o.i].name)+'订单';
     return note(f,'交付'+label+'，金币 +'+task.price);
 }
 function note(f:Farm,s:string){
@@ -401,7 +433,8 @@ function applyAction(self:Farm,a:Action,now:number,other:Farm|undefined,actorCod
             requireRule(slot===n,'地块已更新，请重新选择');
             pay(areaCost(n));f.plots.push(null);return note(f,'新开一块田！');
         }
-        case 'order':case 'picnic':return deliver(f,a);
+        case 'switchOrder':case 'returnOrder':return changeOrder(f,a,now);
+        case 'order':case 'picnic':return deliver(f,a,now);
         case 'sell':case 'sellAll':case 'sellExtra':return sell(f,a,now);
         case 'buy':case 'buyPlant':case 'plant':
             requireRule(Number.isInteger(i)&&c,'请选择种子');
