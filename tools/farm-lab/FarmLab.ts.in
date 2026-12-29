@@ -4,16 +4,18 @@ import {FarmBook,validFarm} from './FarmBook';
 import {CROPS,LIVESTOCK,act,dayOf,farmTasks,husbandry,ranchOpen,penOf,barnStep,type Farm} from './FarmCore';
 import {ORIGINAL_CROPS,ORIGINAL_PENS} from './FarmCatalog';
 
-const prefix='naiwa.lab.118:';
+const prefix='naiwa.lab.119:';
 const farmKey='naiwa.garden.local:save';
 const active=prefix+'active', backup=prefix+'backup';
 const start=Date.UTC(2026,0,1,1); // Beijing 09:00
-type Extra={before?:string;damaged?:string};
+type Extra={before?:string;damaged?:string;before118?:string;damaged118?:string};
 type RecordData=Extra&{at:number;wall:number;raw:string};
-// Keep both migration files inside each independent snapshot. A preset swap or restore
-// replaces these files with its own pair in the same write as the test clock.
-const side=(key:string)=>key==='naiwa.garden.local:before-118'?'before':
-    key==='naiwa.garden.local:damaged-118'?'damaged':null;
+// Migration checkpoints and quarantines belong to the test snapshot that
+// created them. Switching presets or restoring test time swaps them together.
+const side=(key:string)=>key==='naiwa.garden.local:before-119'?'before':
+    key==='naiwa.garden.local:damaged-119'?'damaged':
+    key==='naiwa.garden.local:before-118'?'before118':
+    key==='naiwa.garden.local:damaged-118'?'damaged118':null;
 export const presets=['新手','草莓 2/3','牧场刚开','旧四只在产','新品刚解锁','全解锁','缺粮零金币','旧山羊在产','损坏档','未知版本'] as const;
 type Preset=typeof presets[number];
 
@@ -22,7 +24,7 @@ function snapshot(raw:string|null,at:number){
     return new FarmBook({read:k=>k===farmKey?raw:null,write:()=>false},at);
 }
 function pack(data:FarmBook['data'],revision=0){
-    return JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:1,revision,appliedKeys:[],data});
+    return JSON.stringify({formatVersion:1,namespace:'naiwa.garden.local',schemaVersion:data.marketVersion===1?2:1,revision,appliedKeys:[],data});
 }
 function verify(raw:string,at:number){
     const book=snapshot(raw,at);
@@ -71,6 +73,7 @@ function presetRaw(name:Preset){
                     return {owned,readyAt:owned&&producing?start+1000*a.time:0,stock:0};
                 })};
             if(legacy){
+                delete data.marketVersion;
                 const slots=oldFour?ORIGINAL_CROPS.length:CROPS.findIndex(c=>c.id==='potato')+1;
                 for(const farm of [f,...data.homes]){
                     farm.stock.length=farm.seeds.length=slots;
@@ -121,13 +124,14 @@ export class FarmLab {
         if(text==null)return null;
         if(typeof text!=='string')throw Error('read-failed');
         const r=JSON.parse(text);
-        if(!r||[r.before,r.damaged].some(v=>v!==undefined&&typeof v!=='string')||typeof r.raw!=='string'||!r.raw||![r.at,r.wall].every(v=>Number.isSafeInteger(v)&&v>=0&&v<8e15))
+        if(!r||[r.before,r.damaged,r.before118,r.damaged118].some(v=>v!==undefined&&typeof v!=='string')||typeof r.raw!=='string'||!r.raw||![r.at,r.wall].every(v=>Number.isSafeInteger(v)&&v>=0&&v<8e15))
             throw Error('read-failed');
         return r;
     }
     private commit(key:string,raw:string,at:number,extra:Extra={}){
         const wall=this.clock();
-        const text=JSON.stringify({at,wall,raw,before:extra.before,damaged:extra.damaged});
+        const text=JSON.stringify({at,wall,raw,before:extra.before,damaged:extra.damaged,
+            before118:extra.before118,damaged118:extra.damaged118});
         if(!this.backing.write(key,text)||this.backing.read(key)!==text)throw Error('save-failed');
         if(key===active){this.at=at;this.origin=wall;}
         return true;

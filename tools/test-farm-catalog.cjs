@@ -90,11 +90,11 @@ function port(raw){
     return {
         raw,writes:0,
         read(key){
-            if(/^naiwa\.garden\.local:(before|damaged)-118$/.test(key))return this[key];
+            if(/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key))return this[key];
             assert.equal(key,'naiwa.garden.local:save');return this.raw;
         },
         write(key,bytes){
-            if(/^naiwa\.garden\.local:(before|damaged)-118$/.test(key)){this[key]=bytes;return true;}
+            if(/^naiwa\.garden\.local:(before|damaged)-11[89]$/.test(key)){this[key]=bytes;return true;}
             assert.equal(key,'naiwa.garden.local:save');this.writes++;this.raw=bytes;return true;
         },
     };
@@ -237,7 +237,7 @@ test('the old reward is paid once, early harvests roll over and base economy rem
         [18,7,60,0],[65,18,180,2],[95,12,120,1],[160,32,300,3],
     ]);
     s.play({type:'order',slot:7});
-    assert.deepEqual(s.f.ticket,{id:8,i:2,qty:5,price:75});
+    assert.deepEqual(s.f.ticket,{id:8,i:2,qty:5,price:75,kind:'crop',item:'corn',route:'base',version:2,level:s.f.level});
     assert.equal(s.f.coins,before+64+37);
 });
 

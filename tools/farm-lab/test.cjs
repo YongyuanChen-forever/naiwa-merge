@@ -24,7 +24,8 @@ const { CROPS, LIVESTOCK, dayOf, farmTasks, ranchOpen, husbandry } = require(pat
 const farm='naiwa.garden.local:save';
 function fixture(){
     const protectedKeys=[farm,'naiwa.classic:save','naiwa.garden.local:before-118','naiwa.garden.local:damaged-118',
-        'naiwa.lab.117:active','naiwa.lab.117:backup'];
+        'naiwa.lab.117:active','naiwa.lab.117:backup',
+        'naiwa.garden.local:before-119','naiwa.garden.local:damaged-119','naiwa.lab.118:active','naiwa.lab.118:backup'];
     const database=new Map(protectedKeys.map((k,i)=>[k,'private fixture '+i]));
     const touched=[];
     let wall=12345;
@@ -34,7 +35,7 @@ function fixture(){
     };
     const start=()=>new FarmLab(backing,()=>wall);
     return {lab:start(),database,backing,start,tick:ms=>wall+=ms,check(){
-        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.118:')));
+        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.119:')));
         protectedKeys.forEach((k,i)=>assert.equal(database.get(k),'private fixture '+i));
     }};
 }
@@ -121,7 +122,7 @@ test('failed load or save never opens a real key and recovery can replace a brok
     assert.deepEqual(database,old);
     backing.reject=false;b.retry();
     assert.equal(b.issue,undefined);
-    database.set('naiwa.lab.118:active','{bad clock');
+    database.set('naiwa.lab.119:active','{bad clock');
     assert.equal(start().open().issue,'read-failed');
     lab.restore();
     assert.equal(start().open().issue,undefined);
@@ -200,7 +201,7 @@ test('clock jumps do not harvest, change inventory or pay rewards and survive re
 });
 
 test('migration checkpoint and quarantine follow the active test farm without crossing presets',()=>{
-    const {lab,check,start}=fixture(),before='naiwa.garden.local:before-118',damaged='naiwa.garden.local:damaged-118';
+    const {lab,check,start}=fixture(),before='naiwa.garden.local:before-119',damaged='naiwa.garden.local:damaged-119';
     lab.preset('旧山羊在产');
     const original=lab.storage.read(farm);
     assert.equal(lab.storage.read(before),null);
@@ -210,8 +211,13 @@ test('migration checkpoint and quarantine follow the active test farm without cr
     book.play({type:'buy',crop:0,qty:1,cost:CROPS[0].cost},lab.now());
     assert.equal(book.issue,undefined);
     assert.equal(lab.storage.read(before),original);
+    const old='naiwa.garden.local:before-118',brokenOld='naiwa.garden.local:damaged-118';
+    lab.storage.write(old,'old checkpoint');
+    lab.storage.write(brokenOld,'old damaged');
     lab.saveBackup();
     lab.preset('损坏档');
+    assert.equal(lab.storage.read(old),null);
+    assert.equal(lab.storage.read(brokenOld),null);
     assert.equal(lab.storage.read(before),null);
     assert.ok(!lab.open().canRestore);
     lab.restore();
@@ -222,6 +228,8 @@ test('migration checkpoint and quarantine follow the active test farm without cr
     assert.ok(broken.canRestore&&broken.restoreBackup());
     assert.equal(lab.storage.read(damaged),'{bad');
     assert.equal(lab.storage.read(before),original);
+    assert.equal(lab.storage.read(old),'old checkpoint');
+    assert.equal(lab.storage.read(brokenOld),'old damaged');
     lab.reset();
     assert.equal(lab.storage.read(damaged),null);
     assert.equal(lab.storage.read(before),null);

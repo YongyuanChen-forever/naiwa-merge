@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { serve, save, key, exercise, epoch } = require('./test-farm-touch.cjs');
 
-const checkpoint = 'naiwa.garden.local:before-118';
-const quarantine = 'naiwa.garden.local:damaged-118';
+const checkpoint = 'naiwa.garden.local:before-119';
+const quarantine = 'naiwa.garden.local:damaged-119';
 const broken = '{"formatVersion":';
 const day = Math.floor((epoch + 28800000) / 86400000);
 const original = save(6, {
@@ -102,7 +102,7 @@ async function uiReady(page) {
     assert.ok(ids.includes('tab1') && ids.includes('tab2') && !ids.some(id => id.startsWith('save-')));
 }
 
-const future = JSON.stringify({ ...JSON.parse(original), schemaVersion: 2 });
+const future = JSON.stringify({ ...JSON.parse(original), schemaVersion: 3 });
 const unfamiliar = JSON.parse(original);
 unfamiliar.data.homes[1].barn = 4;
 const unknown = JSON.stringify(unfamiliar);
