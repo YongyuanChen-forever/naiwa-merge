@@ -33,7 +33,7 @@ export function resourcesBar(ui:FarmUI,settings:()=>void,ranch:boolean){
 }
 export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,reset:()=>void,picnic=false,back?:{animal:number;go:()=>void;portrait:(x:number,y:number)=>boolean}){
     const {g,box,word,area,change}=ui;
-    for(const [x,w,s,id] of [[-136,102,meal,picnic?'picnic':'meals'],[meal||back?-49:-132,meal||back?68:92,'小院','yard']] as const){
+    for(const [x,w,s,id] of [[-136,102,meal,picnic?'picnic':ui.returnOrder?'stock':'meals'],[meal||back?-49:-132,meal||back?68:92,'小院','yard']] as const){
         if(!meal&&!back&&id!=='yard')continue;
         box(x,276,w,40,wood,12);box(x,278,w-3,39,'#DB8B3E',12);
         box(x,280,w-7,32,'#FFE5A6',9);

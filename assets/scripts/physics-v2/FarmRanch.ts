@@ -228,7 +228,8 @@ export class FarmRanch {
             const p=penOf(me,i),q=cam.project(pens[i].x,pens[i].y+32);
             return p.readyAt>0&&p.readyAt<=now&&(Math.abs(q.x)>162||q.y>207||q.y< -252);
         });
-        if(ui.returnMeal)ui.button('回餐单',-128,279,112,()=>ui.change('meals'),milk,47,17,'order','ranch-meal');
+        if(ui.returnOrder)ui.button('回订单',-128,279,112,()=>ui.change('stock'),milk,47,17,'order','ranch-order');
+        else if(ui.returnMeal)ui.button('回餐单',-128,279,112,()=>ui.change('meals'),milk,47,17,'order','ranch-meal');
         else if(z>1)ui.button('‹ 全景',-128,279,112,()=>this.overview(),milk,47,17,'','barn-home');
         else ui.button('领养',-128,279,112,()=>ui.change('animals'),milk,47,17,'shop','barn-shop');
         taskSign(ui,0,279,true,this.taskAnimal(me));

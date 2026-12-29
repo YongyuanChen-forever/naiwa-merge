@@ -1,3 +1,4 @@
+import {clearGlyphs} from './FarmGlyphs';
 import {PICNIC_SITE,picnicSeats,picnicVisible,signsVisible} from './FarmLens';
 import {Graphics,Node,Label,Sprite,SpriteFrame,UITransform,isValid} from 'cc';
 import {picnicTexture} from './FarmAssets';
@@ -95,7 +96,7 @@ class Group {
             this.served=served;this.cloth=cloth;feast(this.dishes,stage,cloth,served);
             if(served>=0){
                 const plate=this.plate??=uiNode(this.root,'DishOfTheDay').addComponent(Graphics);
-                plate.node.active=true;plate.clear();
+                plate.node.active=true;plate.clear();clearGlyphs(plate);
                 dish(plate,0,stage?-53:-50,served,stage ? .74 : 1.02);
             }else if(this.plate)this.plate.node.active=false;
             this.lit=lit;

@@ -64,7 +64,7 @@ export function taskSign(ui:FarmUI,x:number,y:number,herd=false,animal=-1){
     else if(!blocked&&daily.some(ready)){
         dot(g,right,y+17,10,wood);dot(g,right,y+18,9,gold);toolArt(g,'gem',right,y+18,15);
     }
-    ui.area('sign-tasks',x,y,w,60,()=>ui.change('tasks'));
+    ui.area(ui.returnGrowth?'return-growth':'sign-tasks',x,y,w,60,()=>ui.change('tasks'));
 }
 
 // The small emblems belong to the tab controls. Animal portraits use the same
@@ -180,11 +180,14 @@ export function taskBoard(ui:FarmUI,go:(task:FarmTask)=>void,bags:()=>void,
     ui.button(done?'已交餐 ✓':serve?'去交餐':'餐单',109,245,102,()=>ui.change('meals'),
         serve?gold:'#F8E1B5',46,17,done?'':'order','task-meals');
 
+    const wait=main.kind==='harvest'&&!animals&&!blocked&&!ready(main)&&
+        CROPS[main.crop].time>=1200?Math.min(...me.plots.map(p=>p?.crop===main.crop?p.end:Infinity))-ui.now:0;
+    const waiting=Number.isFinite(wait)&&wait>0;
     const target=animals?herdGoal(ui,view,herd,recommended):main;
     box(0,129,322,164,animals?'#DAAD66':'#B7CA8C',18);
     box(0,132,322,164,animals?'#FFE7B4':'#E0F2C3',18);
     if(target){
-        const t=target,y=animals?118:147;
+        const t=target,y=animals?118:waiting?175:147;
         if(animals)portraits(ui,view,herd,t.animal,portrait);
         else if(!open){
             box(-91,195,114,29,ivy,12);
@@ -194,11 +197,26 @@ export function taskBoard(ui:FarmUI,go:(task:FarmTask)=>void,bags:()=>void,
         word(label(t),-18,y+13,151,19,ivy);
         toolArt(g,'coin',-77,y-15,22);word('+'+t.coins,-44,y-15,43,16,wood);
         word('经验 +'+t.xp,21,y-15,81,15,ivy);
-        const progressY=animals?73:87,fill=195*Math.min(t.count/t.goal,1);
+        const progressY=animals?73:waiting?133:87,fill=195*Math.min(t.count/t.goal,1);
         box(-44,progressY,195,11,animals?'#DAAD66':'#B7D597',5);
         if(fill>0)box(-141.5+fill/2,progressY,fill,11,tea,5);
         word(t.count+' / '+t.goal,103,progressY,100,16,ivy);
         doTask(t,y,true);
+        if(waiting){
+            const minutes=Math.ceil(wait/60000),hours=Math.floor(minutes/60);
+            const remaining=hours?hours+'时'+(minutes%60?minutes%60+'分':''):minutes+'分';
+            const available=(i:number)=>{const end=penOf(me,i).readyAt;return end>0&&end<=ui.now;};
+            const pen=daily.find(d=>d.kind==='collectAnimal'&&!d.claimed&&d.count<d.goal&&available(d.animal))?.animal
+                ??LIVESTOCK.findIndex(a=>available(a.slot));
+            const ripe=me.plots.find(p=>p&&p.end<=ui.now);
+            word(remaining+'后熟',pen>=0||ripe?-84:0,86,142,16,ivy);
+            if(pen>=0||ripe){
+                const i=pen>=0?pen:ripe!.crop;
+                const text=pen>=0?LIVESTOCK[i].collectLabel:'收'+CROPS[i].name;
+                ui.button('　 '+text+' ›',71,86,158,()=>ui.detour?.(i,pen>=0),'#FFF9DE',54,16,'','task-now');
+                if(pen>=0)productArt(g,16,86,i,36);else produce(g,16,86,i,.67);
+            }
+        }
     }else if(animals)guide(ui,portrait);
     else word('成长任务已完成',0,136,285,20);
 

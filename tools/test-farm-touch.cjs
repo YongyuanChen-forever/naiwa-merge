@@ -861,7 +861,7 @@ async function inventoryClarity({ page, drag, hit, read }) {
     assert.ok(labels.some(l => l.startsWith('萝卜 ×2')));
     assert.equal(labels.filter(l => l === '可卖 2').length, before.stock[2] ? 1 : 0, 'Only reserved corn needs a second number');
     assert.ok(labels.includes('肥料 ×' + before.bags));
-    assert.equal(ids.includes('stock-all'), !!before.stock[2]);
+    assert.ok(!ids.includes('stock-all'));
     if (!before.stock[2]) {
         await drag([110, -226]);
         await drag([110, -254]);
@@ -875,8 +875,8 @@ async function inventoryClarity({ page, drag, hit, read }) {
     await hit('panel-cancel');
     if (before.stock[2]) {
         await hit('stock-crop-2');
-        await hit('stock-all-2');
-        assert.ok((await view()).ids.includes('stock-confirm'));
+        assert.ok(!(await view()).ids.includes('stock-all-2'));
+        assert.ok((await view()).ids.includes('stock-extra-2'));
         await hit('panel-cancel');
     }
     assert.deepEqual(await read(), before);
@@ -1134,24 +1134,16 @@ async function ranchConflict({ page, read, hit, button, drag }) {
     const [x, y] = await button('meals-take-2');
     await drag([x,y]);
     await drag([x - 29,y - 11]);
-    await button('meals-serve');
     const accepted = await read();
-    assert.equal(accepted.yard.done, false);
-    await hit('meals-serve');
-    await hit('delivery-cancel');
-    assert.deepEqual(await read(), accepted);
-    await hit('tab2');
-    await hit('stock-order');
-    await hit('delivery-cancel');
-    assert.deepEqual(await read(), accepted);
-    await hit('stock-order');
-    await hit('delivery-proceed');
-    assert.equal((await read()).stock[1], 1);
-    assert.equal((await read()).ranch.pens[0].stock, 1);
-    await page.waitForFunction(() => !farm().touring);
-    await hit('tab0'); await hit('sign-tasks'); await hit('task-meals');
+    assert.equal(accepted.yard.done,false);
     await button('meal-item-1');
-    assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'meals-serve')));
+    assert.ok(!await page.evaluate(()=>farm().buttons.some(b=>b.id==='meals-serve')));
+    await hit('tab2');
+    await hit('stock-find');
+    await button('sign-stock');
+    await hit('sign-stock');
+    await button('stock-order');
+    assert.deepEqual(await read(),accepted,'shortage navigation never consumes the other reservation');
 }
 
 async function expandEstate({ page, read, hit, go, field, button }) {

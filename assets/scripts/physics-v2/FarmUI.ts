@@ -20,6 +20,9 @@ export interface FarmUI {
     findProduct(i:number):void;
     showProducts():void;
     returnMeal:boolean;
+    returnOrder?:boolean;
+    returnGrowth?:boolean;
+    detour?(i:number,product:boolean):void;
     ranchLocked():void;
     levels():void;
     cheer():void;

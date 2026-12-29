@@ -181,7 +181,8 @@ test('warehouse covers every basket and zone, including the total-value confirma
         press('panel-cancel');browse();
     }
     press('stock-fruit');browse();
-    press('stock-all');detail();
+    assert.ok(!rectangles.has('stock-all'));
+    press('stock-extra');detail();
     press('sale-next');detail();
     assert.ok(labels.some(s=>s.includes(CROPS[11].name)));
     press('panel-cancel');assert.deepEqual(me,before);

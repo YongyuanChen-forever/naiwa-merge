@@ -1,4 +1,4 @@
-import {CROPS,penOf,type Farm,type Meal,type PicnicTask} from './FarmCore';
+import {CROPS,penOf,reservedStock,type Farm,type Meal,type PicnicTask} from './FarmCore';
 
 type Need=PicnicTask['needs'][number];
 type Step='stored'|'gather'|'growing'|'sow'|'space'|'locked';
@@ -40,7 +40,15 @@ export function ingredient(f:Farm,{i,qty}:Need,now:number):Ingredient{
 // A ripe carrot should be picked first, but cannot hide a missing strawberry.
 const priority:Record<Step,number>={gather:0,sow:1,growing:2,space:3,locked:4,stored:5};
 export function kitchenPlan(f:Farm,task:PicnicTask&Pick<Meal,'products'>,now:number){
-    const rows=task.needs.map(c=>ingredient(f,c,now));
+    // During a preview this dish owns nothing. Once accepted it may use its
+    // own share, while the warehouse and picnic keep their respective shares.
+    const keep=reservedStock(f,now);
+    const accepted=!('name' in task)||!!(f.yard&&f.yard.pick>=0&&!f.yard.done);
+    const rows=task.needs.map(c=>{
+        const held=Math.max(0,keep[c.i]-(accepted?c.qty:0));
+        const target=ingredient(f,{i:c.i,qty:c.qty+held},now);
+        return {...target,qty:c.qty,have:Math.max(0,target.have-held)};
+    });
     let next:Ingredient|undefined,waiting:Ingredient|undefined,plant:Ingredient|undefined;
     let unsown=0;
     for(const row of rows){

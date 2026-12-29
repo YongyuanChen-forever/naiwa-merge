@@ -11,7 +11,32 @@ export function dish(g:Graphics,x:number,y:number,id:number,s=1){
     const box=(a:number,b:number,w:number,h:number,r:number,c:string)=>fillBox(g,x+a*s,y+b*s,w*s,h*s,r*s,c);
     const crop=(a:number,b:number,d:number)=>cropIcon(g,x+a*s,y+b*s,id,d*s);
     o(0,-20,37,10,'#CFAC6B');o(0,-17,38,13,dark);o(0,-15,36,12,white);o(0,-15,29,8,'#A9DACE');
-    if(id===0||id===2){
+    // Plate the same atlas cuts the player has in their baskets. The dish is
+    // drawn on the menu and on the picnic's own Graphics at the river.
+    if(id>=9){
+        const fruit=(i:number,a:number,b:number,w:number)=>cropIcon(g,x+a*s,y+b*s,i,w*s);
+        const dairy=(i:number)=>productArt(g,x+17*s,y+17*s,i,31*s);
+        if(id===9){
+            for(const a of [-16,-2,14]){
+                o(a,-11,13,8,dark);o(a,-9,12,7,'#F8AC39');
+            }
+            o(2,-4,24,10,white);o(-8,-2,12,9,white);o(4,-2,10,8,'#EF8420');
+            o(4,0,8,6,'#FFCA33');o(1,2,3,2,'#FFF595');
+            fruit(7,-16,17,31);dairy(2);
+        }else if(id===10){
+            o(0,-6,29,18,dark);o(0,-5,27,16,'#78B4B3');
+            o(0,2,30,12,dark);o(0,2,28,11,white);o(0,2,25,8,'#FFDC93');
+            for(const [a,b] of [[-18,2],[-8,5],[0,0],[8,6],[15,1],[-11,-2]])o(a,b,3,1.8,white);
+            fruit(6,-14,18,34);dairy(5);
+        }else if(id===11){
+            box(0,-5,39,38,10,dark);box(0,-4,35,35,8,white);
+            box(0,-10,31,15,5,'#A385D9');o(0,7,21,7,'#FFBE34');
+            for(const a of [-11,-2,9])o(a,3,5,5,'#7454AE');
+            fruit(9,-13,17,34);dairy(6);
+        }else{
+            fruit(10,-13,7,46);fruit(11,12,2,47);
+        }
+    }else if(id===0||id===2){
         // Crisps, or warm corn cakes dotted with kernels.
         const carrot=id===0;
         for(const [a,b] of [[-12,-12],[12,-10],[0,0]]){
