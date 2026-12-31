@@ -8,7 +8,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const root=fs.realpathSync(process.argv[2]);
 const out=process.env.FARM_SHOTS=path.resolve(process.env.MEADOW_OUTPUT||'screenshots/green',process.argv[3]||'run');
 fs.mkdirSync(out,{recursive:true});
-const views=[[390,844,47,80,34],[1024,768,38,68,20]];
+const views=[[390,844,47,80,34],[1024,768,38,68,20],[1280,800,38,68,20]];
 const visits=[];
 async function main(){
     assert.ok(!process.env.FARM_CASES,'run all paired touch checks');
@@ -50,13 +50,19 @@ async function main(){
                     await page.waitForTimeout(520);
                     const state=await page.evaluate(()=>{
                         const f=farm(),light=f.yard.lighting;
+                        const grass=f.scene.world.getChildByPath('Landscape/YardGrass');
+                        const mesh=grass?.getComponent(engine.Sprite).renderData;
+                        const buffer=mesh?.chunk.meshBuffer;
+                        const capacity=buffer?.iData.length;
+                        const vertexLimit=buffer&&Math.floor(buffer.vData.length/mesh.floatStride);
                         // Measure offsets from the *visible* sides, even outside the portrait layout.
                         const center=screenPoint([0,0]),pitch=(screenPoint([100,0]).x-center.x)/100;
                         const points=[[46-center.x/pitch,-131],[(innerWidth-center.x)/pitch-35,-166],[0,-139]];
-                        return {night:light.night,style:light.lamp,glow:light.pool.node.activeInHierarchy,
+                        return {capacity,vertexLimit,night:light.night,style:light.lamp,glow:light.pool.node.activeInHierarchy,
                             fireflies:light.motes.some(n=>n.activeInHierarchy),points,
                             screen:points.map(screenPoint),friends:f.buttons.filter(b=>b.id.startsWith('yard-friend-')).length};
                     });
+                    if(state.vertexLimit)assert.ok(state.capacity>=6*state.vertexLimit,'yard index capacity');
                     assert.equal(state.friends,3);
                     assert.equal(state.night,Number(night));
                     assert.equal(state.style,0);assert.ok(state.glow);

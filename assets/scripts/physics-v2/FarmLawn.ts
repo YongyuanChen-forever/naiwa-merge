@@ -67,6 +67,42 @@ function knit(node:Node){
             const clear=i===0||i===7||j===rows.length-1||(gap>0&&(i===3||i===4));
             return [x,y,Math.min(1151,Math.max(1,u)),v,clear?0:1];
         });
+    }else if(node.name==='YardGrass'){
+        // Take the short blades between the fence and flower beds from
+        // the river painting. More texels per world unit at the far bank
+        // keep distant tufts small. The near ones grow towards the viewer.
+        const bands=[
+            // depth, height, stride, lateral offset, texels per unit
+            [337,110,120,-56,3.08],[421,110,129,-104,2.91],
+            [505,119,140,-37,2.73],[598,130,154,-95,2.52],
+            [702,135,161,-22,2.38],
+        ];
+        const reach=span/1.28+118;
+        const meadow={u:584,v:346,width:437,height:351};
+        for(const [k,[top,h,step,left,rate]] of bands.entries()){
+            const maxDensity=Math.min(meadow.width/(step+21),meadow.height/h);
+            for(let i=Math.floor((-reach-left)/step);i*step+left<reach;i++){
+                const x=left+i*step;
+                // Stagger neighbouring samples vertically as well as laterally.
+                // Step stays fixed across each row so the overlaps cannot open.
+                const phase=i*2.34+k*5.06;
+                const shift=k===0?0:Math.sin(phase+1)*11;
+                const density=Math.min(maxDensity,rate*(.965+.035*Math.cos(phase)));
+                const u=meadow.u+(meadow.width-(step+21)*density)*(.5+.5*Math.sin(i*4.2+k));
+                const v=meadow.v+(meadow.height-h*density)*(.5+.5*Math.cos(phase+2.4));
+                patch(3,3,(s,t)=>{
+                    const dx=[0,21,step,step+21][s],dy=[0,23,h-26,h][t];
+                    const edge=Math.max(0,Math.min(1,(reach-Math.abs(x+dx))/75));
+                    // Feather both outgoing edges too, so partially transparent
+                    // neighbours never reveal a straight cut in the lawn.
+                    const rim=s===0||s===3||t===0||t===3;
+                    const a=rim?0:.84+.16*Math.sin(phase+s*1.6+t*1.8);
+                    const light=.985+.027*Math.sin(phase+s*.78+t);
+                    const y=top+dy+shift*Math.sin((x+dx)*.017+k);
+                    return [x+dx,-y,u+dx*density,v+dy*density,a*edge,light];
+                });
+            }
+        }
     }else if(node.name==='Meadow'){
         // Each overlapping cell is a broad sample of unplanted grass. The
         // edge reaches full alpha before the preceding opaque cell ends.
@@ -158,42 +194,57 @@ class ValleyLawn extends Sprite {
         data.dataLength=vertices.length;
         data.resize(vertices.length,indices.length);
         data.material=this.getRenderMaterial(0);
-        const {vb,vertexOffset}=data.chunk;
+        const {vb,vertexOffset,meshBuffer}=data.chunk;
+        // The shared 3.8.8 page defaults to four indices per vertex. The
+        // grass plus three animated companions can exceed it on tablets.
+        // Reserve for the whole grid page once, before later sprites write.
+        // A rectangular grid has two triangles per cell and fewer cells
+        // than vertices. Keep existing indices and never shrink the page.
+        const capacity=Math.floor(meshBuffer.vData.length/data.floatStride)*6;
+        if(meshBuffer.iData.length<capacity){
+            const expanded=new Uint16Array(capacity);
+            expanded.set(meshBuffer.iData);
+            meshBuffer.iData=expanded;
+        }
+        const field=this.node.name==='FieldView',grass=this.node.name==='YardGrass';
         const [width,height]=this.node.name==='Lawn'?[720,720]:
-            this.node.name==='RiverVista'||this.node.name==='Banks'?[1536,1024]:[1152,1536];
-        const field=this.node.name==='FieldView';
+            grass||this.node.name==='RiverVista'||this.node.name==='Banks'?[1536,1024]:[1152,1536];
         const absolute=Uint16Array.from(indices,i=>i+vertexOffset);
         for(let i=0,k=0;i<vertices.length;i++,k+=data.floatStride){
             const [,,x,y,a=1,l=1]=vertices[i];
             vb[k+3]=x/width;vb[k+4]=y/height;
             vb[k+5]=field?l:l*.975;vb[k+6]=l;vb[k+7]=l;vb[k+8]=a;
         }
-        let scale=0,x=0,y=0;
+        let scale=0,x=0,y=0,visible=true;
         this._assembler={
             updateUVs(){},updateColor(){},
             updateRenderData:()=>{
                 if(this.spriteFrame)data.updateRenderData(this,this.spriteFrame);
             },
             fillBuffers:()=>{
-                const {meshBuffer}=data.chunk,m=this.node.worldMatrix;
+                const m=this.node.worldMatrix;
                 // The valley only pans and zooms. Reproject when the lens moves.
                 if(scale!==m.m00||x!==m.m12||y!==m.m13){
                     scale=m.m00;x=m.m12;y=m.m13;
                     // Resolve the camera after the preloaded scenery is reparented.
                     // Fade out before arriving in the yard, including manual pans.
-                    const camera=field?this.node.parent?.parent:null;
+                    const camera=field||grass?this.node.parent?.parent:null;
                     const pan=camera?camera.position.y/camera.scale.y:0;
                     const orchard=Math.min(1,Math.max(0,(340-pan)/75));
                     const bank=Math.min(1,Math.max(0,1-pan/72));
+                    // No grass pass at the default field camera.
+                    const lawn=Math.min(1,Math.max(0,pan/95));
+                    visible=!grass||lawn>0;
                     for(let i=0,k=0;i<vertices.length;i++,k+=data.floatStride){
                         vb[k]=vertices[i][0]*scale+x;
                         vb[k+1]=vertices[i][1]*m.m05+y;
                         vb[k+2]=m.m14;
+                        if(grass)vb[k+8]=(vertices[i][4]??1)*lawn;
                         if(field)vb[k+8]=(vertices[i][4]??1)*(vertices[i][1]<-285?bank:orchard);
                     }
                 }
-                meshBuffer.iData.set(absolute,meshBuffer.indexOffset);
-                meshBuffer.indexOffset+=absolute.length;
+                if(!visible)return;
+                data.chunk.vertexAccessor.appendIndices(data.chunk.bufferId,absolute);
             },
         };
         this.markForUpdateRenderData();

@@ -249,7 +249,9 @@ export class FarmLandscape {
             };
             const village=frame('milk-valley');
             mountLawn(scenery,village,'Meadow');
-            mountLawn(scenery,frame('riverbanks'),'Banks');
+            const banks=frame('riverbanks');
+            mountLawn(scenery,banks,'Banks');
+            mountLawn(scenery,banks,'YardGrass');
             mountLawn(scenery,village,'Dairy');
             mountLawn(scenery,frame('riverside'));
             mountLawn(scenery,village,'FieldView');

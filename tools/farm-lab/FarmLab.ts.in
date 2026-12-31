@@ -4,7 +4,7 @@ import {FarmBook,validFarm} from './FarmBook';
 import {CROPS,LIVESTOCK,act,dayOf,farmTasks,husbandry,ranchOpen,penOf,barnStep,houseOf,GRASS_INTERVAL,type Farm} from './FarmCore';
 import {ORIGINAL_CROPS,ORIGINAL_PENS} from './FarmCatalog';
 
-const prefix='naiwa.lab.123:';
+const prefix='naiwa.lab.124:';
 const farmKey='naiwa.garden.local:save';
 const active=prefix+'active', backup=prefix+'backup';
 const start=Date.UTC(2026,0,1,1); // Beijing 09:00

@@ -150,7 +150,10 @@ session(async run=>{
                 assert.equal(await page.evaluate(()=>farm().page),'land');
                 await drag([144,-255]);
                 await page.waitForFunction(()=>farm().page==='ranch'&&farm().ranch.ready,null,{timeout:10000});
-                await wait(2670);
+                // The trail caps simulation delta per frame on slow renderers.
+                // Require arrival to actually finish before measuring the pasture.
+                await page.waitForFunction(()=>farm().trail.arriving<0&&!farm().trail.walker.activeInHierarchy,
+                    null,{timeout:6500});
                 assert.equal(await page.evaluate(()=>farm().trail.walker.activeInHierarchy),false);
                 await snap('barn');
                 await wait(video?1300:100);
