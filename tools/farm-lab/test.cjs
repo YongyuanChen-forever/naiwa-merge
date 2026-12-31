@@ -26,7 +26,8 @@ function fixture(){
     const protectedKeys=[farm,'naiwa.classic:save','naiwa.garden.local:before-118','naiwa.garden.local:damaged-118',
         'naiwa.lab.117:active','naiwa.lab.117:backup',
         'naiwa.garden.local:before-119','naiwa.garden.local:damaged-119','naiwa.lab.118:active','naiwa.lab.118:backup',
-        'naiwa.garden.local:before-120','naiwa.garden.local:damaged-120','naiwa.lab.119:active','naiwa.lab.119:backup','naiwa.lab.120:active','naiwa.lab.120:backup'];
+        'naiwa.garden.local:before-120','naiwa.garden.local:damaged-120','naiwa.lab.119:active','naiwa.lab.119:backup','naiwa.lab.120:active','naiwa.lab.120:backup',
+        'naiwa.lab.121:active','naiwa.lab.121:backup'];
     const database=new Map(protectedKeys.map((k,i)=>[k,'private fixture '+i]));
     const touched=[];
     let wall=12345;
@@ -36,7 +37,7 @@ function fixture(){
     };
     const start=()=>new FarmLab(backing,()=>wall);
     return {lab:start(),database,backing,start,tick:ms=>wall+=ms,check(){
-        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.121:')));
+        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.122:')));
         protectedKeys.forEach((k,i)=>assert.equal(database.get(k),'private fixture '+i));
     }};
 }
@@ -127,7 +128,7 @@ test('failed load or save never opens a real key and recovery can replace a brok
     assert.deepEqual(database,old);
     backing.reject=false;b.retry();
     assert.equal(b.issue,undefined);
-    database.set('naiwa.lab.121:active','{bad clock');
+    database.set('naiwa.lab.122:active','{bad clock');
     assert.equal(start().open().issue,'read-failed');
     lab.restore();
     assert.equal(start().open().issue,undefined);

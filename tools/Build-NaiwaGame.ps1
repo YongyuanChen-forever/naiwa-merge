@@ -62,6 +62,26 @@ function Set-NaiwaFirstScreen {
   [IO.File]::WriteAllText($ScriptPath, $source, [Text.UTF8Encoding]::new($false))
 }
 
+function Remove-NaiwaUnusedTemplateLogo {
+  param([string]$OutputFolder, [string]$ArtworkPath)
+
+  # Creator 3.8.8 always exports this stock logo, even after we have
+  # redirected first-screen.js to the verified launch illustration.
+  $logo = Join-Path $OutputFolder 'logo.png'
+  if (!(Test-Path -LiteralPath $logo -PathType Leaf)) { return 0 }
+  $file = Get-Item -LiteralPath $logo
+  if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 0 }
+  if ((Get-FileHash -LiteralPath $logo -Algorithm SHA256).Hash -ne '9e6a5832c6bc9c5f2da97dc54d916fd257a6ab35e9ffd57dbe88c435bd535940') { return 0 }
+  $screen = [IO.File]::ReadAllText((Join-Path $OutputFolder 'first-screen.js'))
+  if (!$screen.Contains("let logoName = '$ArtworkPath';") -or !$screen.Contains('let useDefaultLogo = false;') -or
+      !(Test-Path -LiteralPath (Join-Path $OutputFolder $ArtworkPath) -PathType Leaf)) { return 0 }
+  foreach ($script in (Get-ChildItem -LiteralPath $OutputFolder -Recurse -File)) {
+    if ($script.Extension -in '.js','.cjs','.mjs','.json' -and [IO.File]::ReadAllText($script.FullName) -match 'logo\.png') { return 0 }
+  }
+  Remove-Item -LiteralPath $logo -ErrorAction Stop
+  return $file.Length
+}
+
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $releaseConfig = Get-Content -LiteralPath (Join-Path $root 'assets\scripts\physics-v2\NaiwaRelease.ts') -Raw -Encoding utf8
 $rankFlag = [regex]::Match($releaseConfig, '(?m)^\s*friendsRankEnabled:\s*(true|false),\s*$')
@@ -137,6 +157,7 @@ if ($ReviewDiagnostics) {
   [IO.File]::WriteAllText($entryScript, ('globalThis.__NAIWA_REVIEW__ = true;' + "`n" + $source), [Text.UTF8Encoding]::new($false))
 }
 $emptyConditionRemoved = $false
+$removedLogoBytes = 0
 $mainBytes = $null
 $roleBytes = $null
 $openDataBytes = $null
@@ -214,7 +235,7 @@ if ($Target -eq 'wechatgame') {
   } finally { $ground.Dispose() }
   # The village, pasture, animal and picnic textures are loaded by the same farm-only bundle.
   $farmMedia = @(Get-ChildItem -LiteralPath $orchardFolder -Recurse -File | Where-Object { $_.Extension -in '.jpg','.png','.mp3' })
-  foreach ($image in @('milk-valley.jpg', 'picnic-grove.jpg', 'big-barn.jpg', 'meadow-friends.png', 'summer-harvest.png', 'barn-friends.png', 'hill-friends.png', 'barn-wings.png', 'bloom-friends.png', 'hill-harvest.png', 'yard-river.mp3', 'yard-evening.mp3')) {
+  foreach ($image in @('milk-valley.jpg', 'picnic-grove.jpg', 'riverbanks.jpg', 'riverside.png', 'big-barn.jpg', 'meadow-friends.png', 'summer-harvest.png', 'barn-friends.png', 'hill-friends.png', 'barn-wings.png', 'bloom-friends.png', 'hill-harvest.png', 'yard-river.mp3', 'yard-evening.mp3')) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $root ('assets\naiwa-orchard\' + $image)) -Algorithm SHA256).Hash
     if (@($farmMedia | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ceq $hash }).Count -ne 1) {
       throw "Missing or duplicate $image in farm subpackage."
@@ -222,6 +243,7 @@ if ($Target -eq 'wechatgame') {
   }
   $orchardBytes = (Get-ChildItem -LiteralPath $orchardFolder -Recurse -File | Measure-Object -Property Length -Sum).Sum
   if ($orchardBytes -gt 4000000 -or $roleBytes -gt 4000000) { throw 'Subpackage exceeds 4 MB.' }
+  $removedLogoBytes = Remove-NaiwaUnusedTemplateLogo $out $artworkUrl
   $mainFiles = @(Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { !$_.FullName.StartsWith($roleFolder + '\') -and !$_.FullName.StartsWith($orchardFolder + '\') })
   $mainBytes = ($mainFiles | Measure-Object -Property Length -Sum).Sum
   if ($mainBytes -gt 4000000) { throw "WeChat main package exceeds 4 MB ($mainBytes bytes)." }
@@ -250,6 +272,7 @@ $files = @(Get-ChildItem -LiteralPath $out -Recurse -File)
   EmptyConditionRemoved = $emptyConditionRemoved
   Files = $files.Count
   Bytes = ($files | Measure-Object -Property Length -Sum).Sum
+  RemovedTemplateLogoBytes = $removedLogoBytes
   MainPackageBytes = $mainBytes
   FarmSubpackageBytes = $orchardBytes
   RoleSubpackageBytes = $roleBytes

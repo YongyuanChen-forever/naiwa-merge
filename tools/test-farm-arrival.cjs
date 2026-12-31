@@ -12,7 +12,7 @@ const runtime=fs.readFileSync(path.join(root,'assets/main/index.js'),'utf8');
 const barn=runtime.includes('big-barn'), hilly=runtime.includes('bloom-friends');
 const resourceId = file => JSON.parse(fs.readFileSync(path.resolve(__dirname,'../assets/naiwa-orchard/'+file+'.meta'),'utf8')).uuid;
 const uuid=resourceId('milk-valley.jpg');
-const fieldAssets={harvest:'hill-harvest.png',summer:'summer-harvest.png'};
+const fieldAssets={banks:'riverbanks.jpg',green:'riverside.png',harvest:'hill-harvest.png',summer:'summer-harvest.png'};
 const herdAssets={pasture:'barn-friends.png',bloom:'bloom-friends.png',hill:'hill-friends.png',
     meadow:'meadow-friends.png',wings:'barn-wings.png',barn:'big-barn.jpg'};
 const lateTextures=Object.values(herdAssets).map(resourceId);
@@ -205,6 +205,7 @@ async function main() {
     const browser = await require(V2_PLAYWRIGHT).chromium.launch({ executablePath: V2_CHROME, headless: true, args: ['--mute-audio'] });
     try {
         const scenarios = ['warm','slow','switch','cancel','retry','pasture'];
+        if(runtime.includes('riverbanks'))scenarios.push('banks','green');
         if(hilly)scenarios.push('bloom','harvest');
         if(barn)scenarios.push('summer','hill','meadow','wings','barn');
         if(V2_ARRIVAL_SHOTS)fs.mkdirSync(V2_ARRIVAL_SHOTS,{recursive:true});

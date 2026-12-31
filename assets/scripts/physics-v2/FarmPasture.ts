@@ -1,3 +1,4 @@
+import {mountLawn} from './FarmLawn';
 import {mountLane} from './FarmLane';
 import {_decorator,Graphics,Node,Rect,Size,Sprite,SpriteFrame,Texture2D,UITransform,isValid} from 'cc';
 import {paint,uiNode} from '../render/UIPrimitives';
@@ -213,17 +214,11 @@ export class Pasture {
         });
     }
     private landscape(view:Node,bg:Texture2D,wings:Texture2D){
-        // Reuse the river vista all the way across landscape tablets. Match
-        // the horizon, then feather only the four non-interactive outer edges.
-        const sky=uiNode(view,'Morning').addComponent(Graphics);
-        sky.fillColor=paint('#89D8F6');sky.rect(-1250,-10,2500,930);sky.fill();
-        sky.fillColor=paint('#779D32');sky.rect(-1250,-910,2500,905);sky.fill();
-        const vista=this.textures.get('picnic-grove')!;
+        const vista=this.textures.get('riverbanks')!;
         const back=slice(vista,0,0,vista.width,vista.height);
         const lane=slice(bg,0,0,bg.width,bg.height);
         this.frames.push(back,lane);
-        // Keep the picnic bunting beyond the ranch sky at the widest safe area.
-        place(picture(view,'RiverVista'),back,0,0,1812,1208);
+        mountLawn(view,back,'RiverVista');
         mountLane(view,lane);
         // Paired upgrades stay below the beam between the original posts.
         // Left and right use independent levels. Projection, preview and

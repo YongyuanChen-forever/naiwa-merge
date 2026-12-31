@@ -1,5 +1,5 @@
 import {clearGlyphs} from './FarmGlyphs';
-import {screen,view,Graphics,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
+import {screen,view,Graphics,Node,SpriteFrame,isValid,type Texture2D} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {areaLevel,areaCost,type Farm} from './FarmCore';
@@ -212,50 +212,46 @@ export class FarmScene {
 // Only immutable scenery is warmed on the map. The game, farm save and controls
 // are created on entry. Reparent these same nodes instead of rebuilding the meshes.
 export class FarmLandscape {
-    private texture:Texture2D|null=null;
+    private readonly terrain=['milk-valley','riverbanks','riverside'] as const;
+    private readonly textures=new Map<string,Texture2D>();
     private scenery:Node|null=null;
     private readonly frames:SpriteFrame[]=[];
     private stopped=false;
     loading=false;
     failed=false;
-    get loaded(){return !!this.texture;}
+    get loaded(){return this.textures.size===this.terrain.length;}
     get ready(){return !!this.scenery;}
     preload(parent?:Node){
         if(this.loading||this.loaded||this.stopped)return;
         this.loading=true;
         this.failed=false;
-        orchardTexture('milk-valley',tex=>{
+        const pending=this.terrain.filter(k=>!this.textures.has(k));
+        let left=pending.length;
+        for(const id of pending)orchardTexture(id,tex=>{
+            if(this.stopped)return;
+            if(tex){tex.addRef();this.textures.set(id,tex);}
+            if(--left)return;
             this.loading=false;
-            if(!tex){this.failed=true;return;}
-            tex.addRef();
-            if(this.stopped){tex.decRef();return;}
-            this.texture=tex;
-            if(parent&&isValid(parent))this.mount(parent);
+            this.failed=!this.loaded;
+            if(this.loaded&&parent&&isValid(parent))this.mount(parent);
         });
     }
     mount(parent:Node){
         if(this.stopped||this.scenery?.parent===parent)return;
-        const tex=this.texture;
-        if(!tex){this.preload(parent);return;}
+        if(!this.loaded){this.preload(parent);return;}
         if(this.scenery)this.scenery.setParent(parent);
         else{
             const scenery=this.scenery=uiNode(parent,'Landscape');
-            // Only the sky and grass edge extend on tall screens. The village itself keeps its aspect.
-            const w=590,h=w*tex.height/tex.width,mid=-27;
-            const part=(name:string,y:number,height:number,strip:number,band=2,parent=scenery)=>{
-                const sprite=uiNode(parent,name).addComponent(Sprite);
-                const frame=new SpriteFrame();frame.texture=tex;frame.packable=false;
-                // Keep filtering inside the selected band on renderers with wrapping samplers.
-                const rows=strip>=0?band:tex.height-4;
-                frame.rect=new Rect(0,strip>=0?strip:2,tex.width,rows);
-                frame.originalSize=new Size(tex.width,rows);
-                this.frames.push(frame);sprite.sizeMode=Sprite.SizeMode.CUSTOM;sprite.spriteFrame=frame;
-                sprite.node.getComponent(UITransform)!.setContentSize(w,height);sprite.node.setPosition(0,y);
-                return sprite;
+            const frame=(id:string)=>{
+                const piece=new SpriteFrame();
+                piece.texture=this.textures.get(id)!;piece.packable=false;
+                this.frames.push(piece);return piece;
             };
-            part('Sky',mid+h/2+249,500,1);
-            const landscape=part('Dairy',mid,h,-1);
-            mountLawn(scenery,landscape.spriteFrame!);
+            const village=frame('milk-valley');
+            mountLawn(scenery,village,'Meadow');
+            mountLawn(scenery,frame('riverbanks'),'Banks');
+            mountLawn(scenery,village,'Dairy');
+            mountLawn(scenery,frame('riverside'));
             picnicGarden(uiNode(scenery,'GardenPath').addComponent(Graphics));
         }
         this.scenery.setSiblingIndex(0);
@@ -267,7 +263,7 @@ export class FarmLandscape {
         this.scenery=null;
         for(const frame of this.frames)if(isValid(frame))frame.destroy();
         this.frames.length=0;
-        this.texture?.decRef();
-        this.texture=null;
+        for(const tex of this.textures.values())tex.decRef();
+        this.textures.clear();
     }
 }

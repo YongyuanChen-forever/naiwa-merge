@@ -32,7 +32,7 @@ registerHooks({
             shortCircuit: true, format: 'module',
             source: 'export class Color {static fromHEX(c){return c}};' +
                 'export const Graphics=0,Label=0,Layers=0,Node=0,Rect=0,Size=0,_decorator={},Sprite=class {},SpriteFrame=0,' +
-                'Texture2D=0,UITransform=0,isValid=0,assetManager=0;'
+                'Texture2D=0,UITransform=0,isValid=0,assetManager=0,screen={},view={};'
         };
         // Cocos compiles the decorated lane shader in the Web build. It is
         // never mounted while exercising these in-memory menu callbacks.
@@ -40,6 +40,7 @@ registerHooks({
         if (!url.endsWith('.ts')) return next(url, context);
         let text = readFileSync(fileURLToPath(url), 'utf8');
         // Node's type stripper doesn't lower native Cocos decorators.
+        if (url.endsWith('/FarmLawn.ts')) text=text.replace("@_decorator.ccclass('ValleyLawn')",'');
         if (url.endsWith('/FarmPasture.ts')) text=text.replace("@_decorator.ccclass('FarmSalute')",'');
         if (url.endsWith('/FarmCatalog.ts')) text = text.replace('export const CROPS=indexed',extended+'\nexport const CROPS=indexed');
         if (future && url.endsWith('/FarmSupply.ts')) text = text.replace('const prices=',"residents['future-hen']=['small',1];\nconst prices=");
