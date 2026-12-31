@@ -86,7 +86,7 @@ class Walker {
         this.hit={id:this.id,x:0,y:0,w:i===1?61:56,h:i===1?57:66};
         this.root=uiNode(parent,['Rabbit','Puppy','Frog'][i]);
         this.shadow=uiNode(this.root,'Shadow');
-        oval(this.shadow.addComponent(Graphics),0,0,i===1?37:24,6,'#38451E',112);
+        oval(this.shadow.addComponent(Graphics),0,0,i===1?37:i===2?17:24,i===2?4:6,'#38451E',112);
         if(i===2){
             const ring=this.ripple=uiNode(this.root,'Landing');
             const g=ring.addComponent(Graphics);g.strokeColor=paint('#E4FFFF',210);g.lineWidth=2.4;

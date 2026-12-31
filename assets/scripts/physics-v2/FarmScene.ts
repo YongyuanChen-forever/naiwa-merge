@@ -1,5 +1,5 @@
 import {clearGlyphs} from './FarmGlyphs';
-import {screen,view,Graphics,Mask,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
+import {screen,view,Graphics,Node,Sprite,SpriteFrame,UITransform,Rect,Size,isValid,type Texture2D} from 'cc';
 import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {areaLevel,areaCost,type Farm} from './FarmCore';
@@ -11,6 +11,7 @@ import {orchardTexture} from './FarmAssets';
 import {FarmBreeze} from './FarmBreeze';
 import {SHOP_NAME} from './FarmUI';
 import {FarmCompanion} from './FarmCompanion';
+import {mountLawn} from './FarmLawn';
 import {FarmLife} from './FarmLife';
 
 export class FarmScene {
@@ -23,6 +24,7 @@ export class FarmScene {
         return !!tile?.plant&&hitsCrop(x,y,tile.plant,tile.at,this.lens.grid.side);
     };
     at(p:{x:number;y:number}){
+        if(!this.interactive)return null;
         const hit=this.lens.at(p,this.foreground);
         if(hit!==null&&hit!=='host')return this.visiting&&hit===this.lens.count?null:hit;
         const l=this.lens;
@@ -34,6 +36,7 @@ export class FarmScene {
     private readonly keys:string[]=[];
     private readonly signs:Node[]=[];
     private visiting=false;
+    private interactive=false;
     private readonly shimmer:Node[]=[];
     private readonly butterflies:Node[]=[];
     private readonly shade:Node;
@@ -154,7 +157,10 @@ export class FarmScene {
     refresh(f:Farm,now:number,selected:number,who:number,visitor:string,open:boolean,targets:readonly number[]=[],shop=false,editing=false,touring=false){
         this.shade.active=!open&&!shop&&!editing;
         this.life.set(open&&!visitor&&!touring,f.dogUntil>now);
+        this.interactive=open&&!touring;
         this.fieldLayer.active=!shop;
+        // Yard/album cameras retain the distant field, never the deed.
+        if(!this.interactive&&this.plots[f.plots.length])this.plots[f.plots.length].node.active=false;
         const old=this.lens.grid;
         this.lens.setCount(f.plots.length);
         const grid=this.lens.grid;
@@ -173,7 +179,7 @@ export class FarmScene {
             const focused=selected===i||targets.includes(i);
             const next=i===f.plots.length&&!visitor;
             const node=this.plots[i].node;
-            node.active=i<grid.side*grid.side||next;
+            node.active=(i<grid.side*grid.side||next)&&(!next||this.interactive);
             if(!node.active)continue;
             const pos=grid.cells[i];
             node.setPosition(pos.x,pos.y);
@@ -204,7 +210,7 @@ export class FarmScene {
 }
 
 // Only immutable scenery is warmed on the map. The game, farm save and controls
-// are created on entry. Reparent these same nodes instead of rebuilding the masks.
+// are created on entry. Reparent these same nodes instead of rebuilding the meshes.
 export class FarmLandscape {
     private texture:Texture2D|null=null;
     private scenery:Node|null=null;
@@ -248,50 +254,8 @@ export class FarmLandscape {
                 return sprite;
             };
             part('Sky',mid+h/2+249,500,1);
-            part('Dairy',mid,h,-1);
-            // Keep the clipping local to two static scenery layers. The water,
-            // picnic group and input targets are never inside a mask.
-            const clip=(name:string)=>{
-                const node=uiNode(scenery,name);
-                node.addComponent(Mask).type=Mask.Type.GRAPHICS_STENCIL;
-                const g=node.getComponent(Graphics)!;
-                g.clear();g.fillColor=paint('#FFFFFF');
-                return g;
-            };
-            const edge=mid-h/2;
-            // Upper edge of the near hedge overlaps the old bushes. Follow the
-            // leaves at both extremes of the zoomed camera, clear of the flowers.
-            const border=clip('NearBank');
-            border.moveTo(-295,-397);
-            for(let i=0;i<30;i++){
-                const x=-295+i*20,y=-397+5*Math.sin(i*3.6);
-                border.quadraticCurveTo(x+6,y+9,x+15,y+8);
-                border.quadraticCurveTo(x+15,y+2,x+13,y);
-                border.lineTo(x+20,-397+5*Math.sin((i+1)*3.6));
-            }
-            border.lineTo(305,-980);border.lineTo(-295,-980);border.close();border.fill();
-            const shade=part('Understory',edge-422,295,tex.height-162,160,border.node);
-            shade.color=paint('#4B7554');
-            const leaves=part('Leaves',edge-238,113,tex.height-94,92,border.node);
-            leaves.node.setScale(1,-1,1);
-            part('Hedge',edge-71,226,tex.height-194,192,border.node);
-
-            // Reuse the original meadow between the two banks, with the sides
-            // tucked inside the bushes. The trail begins at the foot of the bridge.
-            const path=clip('PicnicLawn');
-            path.moveTo(-158,-414);
-            path.quadraticCurveTo(-158,-398,-146,-387);
-            path.quadraticCurveTo(-148,-373,-129,-367);
-            path.bezierCurveTo(-74,-318,63,-348,105,-316);
-            path.bezierCurveTo(139,-318,154,-331,155,-357);
-            path.quadraticCurveTo(163,-362,163,-375);
-            path.bezierCurveTo(183,-404,150,-443,104,-451);
-            path.bezierCurveTo(48,-468,43,-488,-25,-479);
-            path.bezierCurveTo(-70,-478,-94,-453,-119,-451);
-            path.quadraticCurveTo(-152,-439,-158,-414);
-            path.close();path.fill();
-            const meadow=part('Clearing',-407,187,713,332,path.node);
-            meadow.color=paint('#EDF3DC');
+            const landscape=part('Dairy',mid,h,-1);
+            mountLawn(scenery,landscape.spriteFrame!);
             picnicGarden(uiNode(scenery,'GardenPath').addComponent(Graphics));
         }
         this.scenery.setSiblingIndex(0);

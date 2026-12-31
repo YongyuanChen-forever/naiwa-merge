@@ -1,6 +1,6 @@
-# 合成奶家军 1.1.20
+# 合成奶家军 1.1.21
 
-本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.20。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
+本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.21。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
 
 ~~~powershell
 git clone https://github.com/YongyuanChen-forever/naiwa-merge.git naiwa-1.1.8
@@ -10,18 +10,24 @@ Set-Location -LiteralPath .\naiwa-1.1.8
 在 Windows 工程根目录运行以下命令。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-20-final
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-21-final
 ~~~
 
-可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-20-final。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
+可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-21-final。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
 
-## 1.1.20 河畔小院与双舍放牧
+## 1.1.21 红瓦大牧舍与田边蜂箱
+
+[场景、熟悉度和运行验收](docs/meadow-1.1.21.md) · [旧档与收取](docs/compat-1.1.21.md) · [七日经营对照](docs/economy-1.1.21.md)
+
+沿木桥走到红瓦大屋。左侧小动物区和右侧大动物区各自扩建，点门洞可选区域。七种动物在屋前活动，蜜蜂搬到田边花带。熟悉度只按各物种成功收取的次数改变动作，原房舍等级、生产和收益全部沿用。
+
+## 1.1.20 历史版本 · 河畔小院与双舍放牧
 
 [运行与构建](docs/meadow-1.1.20.md) · [存档矩阵与恢复](docs/compat-1.1.20.md) · [七天经营对照](docs/economy-1.1.20.md) · [美术来源](docs/meadow-art-1.1.20.md)
 
 河畔小院默认浏览。进牧场时奶蛙从桥尾踏上草甸，路口分别通往两舍。小舍和大舍分别升级，扩建只开放领养资格。每两小时恢复一份草，满额停计。大动物可以用草或可用作物喂养。牧舍、餐单、每日和熟客交易共用同一份库存。
 
-普通工程会升级本地旧存档。仅体验交易或做破坏性回归，请使用独立调试工程 `naiwa-lab-testonly-1.1.20`，不要在正式存档测试降级。
+普通工程会升级本地旧存档。仅体验交易或做破坏性回归，请使用独立调试工程 `naiwa-lab-testonly-1.1.21`，不要在正式存档测试降级。
 
 ## 1.1.19 农场经营
 
@@ -85,15 +91,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 
 ~~~powershell
 node tools/test-source.cjs
-node --test tools/test-farm-current.cjs tools/test-farm-meadow.cjs
+node --test tools/test-farm-current.cjs tools/test-farm-meadow.cjs tools/test-farm-friendship.cjs
 node --test tools/test-farm-growth.cjs tools/test-farm-draw.cjs tools/test-farm-catalog.cjs tools/test-farm-shelves.cjs
 node --test tools/farm-lab/test.cjs tools/test-naiwa-share.cjs tools/test-farm-compat.cjs
 node --test tools/test-farm-market-compat.cjs tools/test-farm-market-coverage.cjs tools/test-farm-ration.cjs
-node tools/farm-week.cjs "$env:TEMP/naiwa-week-120"
+node tools/farm-week.cjs "$env:TEMP/naiwa-week-121"
 node tools/farm-foley.cjs
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target web-mobile -OutputName farm-web
 node tools/test-farm-touch.cjs build/farm-web
 node tools/test-farm-yard-120.cjs build/farm-web --record
+node tools/test-farm-lawn.cjs build/farm-web final
+node tools/test-farm-hall.cjs build/farm-web hall
+node tools/test-farm-field121.cjs build/farm-web field
+node tools/test-farm-hive-route.cjs build/farm-web route
+node tools/test-farm-bond-touch.cjs build/farm-web bonds
+node tools/test-farm-market-touch.cjs build/farm-web --hive-sources
 node tools/test-farm-herd-touch.cjs build/farm-web herd
 node tools/test-farm-meadow-touch.cjs build/farm-web meadow
 node tools/test-farm-meadow-touch.cjs build/farm-web prices --buy
@@ -105,7 +117,7 @@ node tools/test-farm-recovery.cjs build/farm-web
 node tools/test-farm-legacy-goat.cjs build/farm-web
 node tools/test-farm-tablet.cjs build/farm-web
 node tools/farm-lab/touch.cjs build/farm-web --release-share
-node tools/farm-lab/check-build.cjs release build/farm-web build/wechatgame-naiwa-1-1-20-final
+node tools/farm-lab/check-build.cjs release build/farm-web build/wechatgame-naiwa-1-1-21-final
 ~~~
 
 音效检查需要 FFmpeg。默认解码九个农场操作音效并按运行增益检查电平。只有显式运行 `node tools/farm-foley.cjs --write` 才重建这些音效。

@@ -9,6 +9,9 @@ const path = require('node:path');
 const { once } = require('node:events');
 
 const output = path.resolve(process.env.FARM_TABLET_DIR || 'artifacts/tablet-118');
+// Optional renderer-only stress run. Keep results separate from default browser samples.
+const cpuFactor = Number(process.env.FARM_CPU_FACTOR || 1);
+assert.ok(Number.isFinite(cpuFactor)&&cpuFactor>=1&&cpuFactor<=10);
 const rounds = Number(process.env.FARM_TAPS || 30);
 assert.ok(Number.isSafeInteger(rounds)&&rounds>=30);
 const viewports = [[768,1024,1.5],[1024,768,1.5]];
@@ -143,6 +146,7 @@ async function exercise(browser, origin, width, height, saved, inset,dpr,dir,lab
         deviceScaleFactor: dpr, storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: key, value: saved }] }] } });
     try {
         const page = await context.newPage(), client = await context.newCDPSession(page), errors = [];
+        if(cpuFactor>1)await client.send('Emulation.setCPUThrottlingRate',{rate:cpuFactor});
         page.on('pageerror', e => errors.push(e.message));
         page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()); });
         await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
@@ -283,7 +287,7 @@ async function exercise(browser, origin, width, height, saved, inset,dpr,dir,lab
             assert.equal(await page.evaluate(()=>farm().page),target);
         }
         await goHome();
-        if(['1.1.18','1.1.19','1.1.20'].includes(label)){
+        if(['1.1.18','1.1.19','1.1.20','1.1.21'].includes(label)){
             // Keep these fault injections separate from the timing sample. No network or
             // save is touched. The recognizer must discard a tap when the world changed.
             await drag([158,280]);
@@ -312,14 +316,14 @@ async function exercise(browser, origin, width, height, saved, inset,dpr,dir,lab
         }
         assert.deepEqual(await wallet(),before,'entry never buys or consumes');
         const endpoints=await sampleMemory();
-        const result={label,width,height,inset,info,cold,warm,afterHot,hot:aggregate(sample),
+        const result={label,width,height,cpuFactor,inset,info,cold,warm,afterHot,hot:aggregate(sample),
             shake:aggregate(jitter),misfires:hardDrag.filter(Boolean).length,endpoints,errors};
         console.log(label,width+'×'+height,'taps',sample.length,'miss',sample.filter(d=>!d.opened).length,'jitter misses',jitter.filter(d=>!d.opened).length,'false opens',result.misfires,'ready',quantiles(sample.map(x=>x.ready)));
         fs.writeFileSync(path.join(dir,'results-'+width+'.json'),JSON.stringify({...result,sample,jitter},null,2));
         assert.deepEqual(errors,[]);
         assert.equal(result.misfires,0);
         assert.ok(!sample.some(d=>!d.opened||d.wrong));
-        if(['1.1.18','1.1.19','1.1.20'].includes(label)){
+        if(['1.1.18','1.1.19','1.1.20','1.1.21'].includes(label)){
             assert.ok(!jitter.some(d=>!d.opened||d.wrong),'slight movement should remain on target');
             assert.ok(!sample.some(d=>!Number.isFinite(d.feedback)),'every hot tap has press feedback');
             for(const [name,t] of Object.entries(result.hot)){
@@ -337,9 +341,9 @@ async function main(){
         for(const folder of process.argv.slice(2)){
             const root=fs.realpathSync(folder);
             const script=fs.readFileSync(path.join(root,'assets/main/index.js'),'utf8');
-            const label=script.match(/1\.1\.(?:1[5-9]|20)/)?.[0];
+            const label=script.match(/1\.1\.(?:1[5-9]|2[01])/)?.[0];
             assert.ok(label);
-            const dir=path.join(output,label);fs.mkdirSync(dir,{recursive:true});
+            const dir=path.join(output,cpuFactor===1?label:label+'-cpu'+cpuFactor);fs.mkdirSync(dir,{recursive:true});
             const {server,origin}=await serve(root);
             try{
                 for(const [width,height,dpr] of viewports){

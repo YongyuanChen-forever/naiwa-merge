@@ -31,7 +31,7 @@ registerHooks({
         if (url === 'mock:cc') return {
             shortCircuit: true, format: 'module',
             source: 'export class Color {static fromHEX(c){return c}};' +
-                'export const Graphics=0,Label=0,Layers=0,Node=0,Rect=0,Size=0,Sprite=0,SpriteFrame=0,' +
+                'export const Graphics=0,Label=0,Layers=0,Node=0,Rect=0,Size=0,_decorator={},Sprite=class {},SpriteFrame=0,' +
                 'Texture2D=0,UITransform=0,isValid=0,assetManager=0;'
         };
         // Cocos compiles the decorated lane shader in the Web build. It is
@@ -39,6 +39,8 @@ registerHooks({
         if (url.endsWith('/FarmLane.ts')) return {shortCircuit:true,format:'module',source:'export function mountLane(){}'};
         if (!url.endsWith('.ts')) return next(url, context);
         let text = readFileSync(fileURLToPath(url), 'utf8');
+        // Node's type stripper doesn't lower native Cocos decorators.
+        if (url.endsWith('/FarmPasture.ts')) text=text.replace("@_decorator.ccclass('FarmSalute')",'');
         if (url.endsWith('/FarmCatalog.ts')) text = text.replace('export const CROPS=indexed',extended+'\nexport const CROPS=indexed');
         if (future && url.endsWith('/FarmSupply.ts')) text = text.replace('const prices=',"residents['future-hen']=['small',1];\nconst prices=");
         return { shortCircuit: true, format: 'module', source: stripTypeScriptTypes(text,{ mode:'transform' }) };
@@ -49,6 +51,7 @@ const { makeFarm, CROPS, LIVESTOCK, act, validRanch, dayOf } = current('Core');
 const { FarmMarket } = current('Market'), { FarmPanels } = current('Panels');
 const { FarmRanch } = current('Ranch'), { BarnCamera, pens } = current('Pasture');
 const { Walker } = current('Grazing');
+const dual=pens.some((p,i)=>LIVESTOCK[i].id==='bee'&&p.speed===0&&p.placed);
 const { taskBoard } = current('Tasks');
 const now = Date.UTC(2026,1,1,5);
 function scene() {
@@ -128,7 +131,7 @@ if(fixture){
             press('stock-product-'+i);draw(()=>stock.drawer(ui));press('panel-cancel');browse();
         }
         draw(()=>ranch.draw(ui));
-        for(const slot of LIVESTOCK.map(a=>a.slot))assert.equal(rectangles.has('ranch-pen-'+slot),slot<8);
+        for(const slot of LIVESTOCK.map(a=>a.slot))assert.equal(rectangles.has('ranch-pen-'+slot),slot<8&&(dual||LIVESTOCK[slot].id!=='bee'));
         const herd=LIVESTOCK.length-1;
         ranch.focus(herd);draw(()=>market.shop(ui,ranch));press('market-animal-'+herd);
         assert.equal(ui.target,herd);
@@ -283,7 +286,10 @@ test('projected feet determine foreground hits, with product bubbles above bodie
     const {ui,ranch,draw}=scene();draw(()=>ranch.draw(ui));
     const bodies=[0,1].map(i=>({id:'ranch-pen-'+i,x:24,y:34,w:70,h:70}));
     const center={x:24,y:34};
-    assert.equal(ranch.hit(center,bodies).id,'ranch-pen-1');
+    const front=dual?1:0;
+    assert.ok(pens[front].y<pens[1-front].y);
+    assert.equal(ranch.hit(center,bodies).id,'ranch-pen-'+front);
+    assert.equal(ranch.hit(center,[...bodies].reverse()).id,'ranch-pen-'+front);
     assert.equal(ranch.hit(center,[...bodies,{...bodies[0],id:'ranch-bubble-0'}]).id,'ranch-bubble-0');
     ranch.focus(1);ranch.startPan(center);
     assert.equal(ranch.movePan({x:25,y:33}),false);
@@ -298,8 +304,14 @@ test('open meadow visits a shared patch, the duck swims and a pause cannot move 
         for(const w of animals){
             w.tick(1/60,animals);
             tracks[w.slot].push([w.x,w.y]);
-            if(w.x===25&&w.y===-27)visits.add(w.slot);
-            if(w.slot!==2)assert.ok(w.x>=-41||w.y>=-61||w.y<=-168,'land animal in pond');
+            if(dual){
+                if(w.x===25&&w.y===-27)visits.add(w.slot);
+                if(w.slot!==2)assert.ok(w.x>=-41||w.y>=-61||w.y<=-168,'land animal in pond');
+            }else if(pens[w.slot].placed){
+                if(Math.hypot(w.x-25,w.y+49)<34)visits.add(w.slot);
+                if(w.slot!==2)assert.ok(w.x>=-61||w.y<=17,'land animal in pond');
+                assert.ok(w.x<=87||w.y<=29,'animal in hay');
+            }
         }
     }
     assert.ok(visits.size>=2);
@@ -308,7 +320,7 @@ test('open meadow visits a shared patch, the duck swims and a pause cannot move 
         const range=Math.max(...dx)-Math.min(...dx)+Math.max(...dy)-Math.min(...dy);
         if(i===6)assert.equal(range,0);else assert.ok(range>70,LIVESTOCK[i].name);
     });
-    assert.ok(tracks[2].some(([x,y])=>y===-117&&x===-94));
+    assert.ok(tracks[2].some(([x,y])=>dual?y===-117&&x===-94:y===48&&x===-113));
     const target=animals[3],at=[target.x,target.y];
     target.hold=2;
     for(let i=0;i<119;i++)target.tick(1/60,animals);

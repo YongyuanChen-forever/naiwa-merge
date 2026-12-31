@@ -41,7 +41,7 @@ export function gardenSigns(ui:FarmUI,meal:string,zoomed:boolean,zoom:()=>void,r
         if(back&&id!=='yard'){
             const animal=LIVESTOCK[back.animal];
             if(!back.portrait(a,281))productArt(g,a,281,back.animal,28);
-            word('回'+animal.name+' ›',x+13,280,w-31,15,green);
+            word('回'+(animal.id==='bee'?'蜂箱':animal.name)+' ›',x+13,280,w-31,15,green);
             area('return-animal-'+back.animal,x,279,w,56,back.go);
             continue;
         }

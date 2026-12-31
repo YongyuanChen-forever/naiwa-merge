@@ -6,6 +6,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const [width,height]=(process.env.HERD_VIEWPORT||'390x844').split('x').map(Number);
 assert.ok(width>=320&&height>=568);
+const {oldApiary,hivePoint}=require('./test-farm-touch.cjs');
 const actions=[];
 function log(row){
     actions.push(row);
@@ -25,7 +26,12 @@ async function tasks(ui){
     await pasture(ui);
     const initial=await read();
     // The near-camera view always retains an entry to an off-screen harvest.
-    await tap(ui,'barn-small');await tap(ui,'build-guest-0');
+    if(oldApiary)await tap(ui,'barn-small');
+    else{
+        await tap(ui,'barn-door');await tap(ui,'door-small');
+        assert.ok(await has(ui,'build-guest-6'));
+    }
+    await tap(ui,'build-guest-0');
     await wait(ui);
     const remote=await page.evaluate(()=>farm().ranch.away);
     assert.ok(remote>=0);
@@ -38,6 +44,24 @@ async function tasks(ui){
         if(!await has(ui,'task-animal-'+i))await tap(ui,'task-next-group');
         await tap(ui,'task-animal-'+i);
         await tap(ui,'task-herd');
+        if(!oldApiary&&i===6){
+            const pt=await hivePoint(page,38,25);
+            assert.equal(await page.evaluate(()=>farm().hive.state),2);
+            const focus=await page.evaluate(()=>farm().hive.marked>0?farm().taskView.animal:-1);
+            assert.equal(focus,i);
+            const before=(await read()).ranch;
+            await capture(ui,'task-'+i);
+            await ui.drag(pt);
+            const after=(await read()).ranch;
+            const changed=after.pens.findIndex((a,j)=>a.stock!==before.pens[j].stock);
+            log({i,focus,target:'field-honey',pt,changed});
+            assert.equal(changed,i);
+            assert.equal(after.pens[i].stock,before.pens[i].stock+1);
+            assert.equal(after.revision,before.revision+1);
+            await tap(ui,'sign-tasks');
+            assert.equal(await page.evaluate(()=>farm().taskView.animal),i);
+            continue;
+        }
         const focus=await page.evaluate(i=>{
             const r=farm().ranch,s=r.scene,c=s.camera,a=s.hitCenter(i),p=s.bounds(i);
             return {i,focus:r.focusSlot,x:a.x,y:a.y,zoom:c.zoom,center:[p.x,p.y],held:a.hold};
@@ -60,13 +84,19 @@ async function moving(ui){
     const {page,button,read,hold,release,drag}=ui;
     await pasture(ui);
     const before=await read();
+    if(!oldApiary){
+        assert.equal(await has(ui,'ranch-pen-6'),false);
+        assert.equal(await has(ui,'ranch-bubble-6'),false);
+        assert.equal(await page.evaluate(()=>farm().hive.root.activeInHierarchy),false);
+    }
     const actual=async(i,kind,where)=>{
         const id='ranch-'+kind+'-'+i;
         const pt=where??await button(id);
         await hold(pt);
         const start=await page.evaluate(i=>{
             const a=farm().ranch.scene.hitCenter(i);
-            return {x:a.x,y:a.y,id:farm().pressed?.id};
+            const near=farm().buttons.filter(b=>b.id.startsWith('ranch-bubble-')).map(b=>[b.id,b.x,b.y]);
+            return {x:a.x,y:a.y,id:farm().pressed?.id,near};
         },i);
         await wait(ui,130);
         const end=await page.evaluate(i=>{const a=farm().ranch.scene.hitCenter(i);return [a.x,a.y];},i);
@@ -74,6 +104,7 @@ async function moving(ui){
         const received=await page.evaluate(()=>farm().ranch.offer?.i??-1);
         log({i,id,pt,start,end,received,zoom:await page.evaluate(()=>farm().ranch.scene.camera.zoom)});
         assert.deepEqual(end,[start.x,start.y]);
+        if(received!==i)await capture(ui,'mismatch-'+id);
         assert.equal(received,i);
         await tap(ui,'ranch-cancel');
     };
@@ -81,7 +112,7 @@ async function moving(ui){
     // animal is entirely occluded. Resolve the foreground by foot position.
     const pair=await (await page.waitForFunction(()=>{
         const s=farm().ranch.scene;
-        const list=s.walkers.map((a,i)=>({...s.bounds(i),i,feet:a.y,moving:a.walking}));
+        const list=s.walkers.flatMap((a,i)=>farm().buttons.some(b=>b.id==='ranch-pen-'+i)?[{...s.bounds(i),i,feet:a.y,moving:a.walking}]:[]);
         for(const a of list)for(const b of list)if(a.feet<b.feet&&a.moving&&Math.hypot(a.x-b.x,a.y-b.y)<49){
             const x=.65*a.x+.35*b.x,y=.65*a.y+.35*b.y;
             if(list.every(q=>Math.hypot(q.bx-x,q.by-y)>26))return {front:a.i,back:b.i,pt:[x,y]};
@@ -102,7 +133,7 @@ async function moving(ui){
         }
     },null,{timeout:16000})).jsonValue();
     log(overlap);await actual(overlap.bubble,'bubble',overlap.pt);
-    for(const slot of [0,1,2,3,4,5,6,7]){
+    for(const slot of (oldApiary?[0,1,2,3,4,5,6,7]:[0,1,2,3,4,5,7])){
         await wait(ui,370);
         await actual(slot,'pen');
         await wait(ui,370);
@@ -124,6 +155,19 @@ async function moving(ui){
     await actual(2,'pen');
     await tap(ui,'barn-home');
     await capture(ui,'overview');
+    if(!oldApiary){
+        await tap(ui,'tab0');
+        for(const [kind,dx,dy] of [['body',0,21],['flower',38,25]]){
+            await wait(ui);
+            const pt=await hivePoint(page,dx,dy);
+            await hold(pt);await wait(ui,130);await release();
+            const received=await page.evaluate(()=>farm().ranch.offer?.i??-1);
+            log({i:6,id:'field-hive-'+kind,pt,received});
+            assert.equal(received,6);
+            await tap(ui,'ranch-cancel');
+            assert.deepEqual(await read(),before);
+        }
+    }
     assert.deepEqual(await read(),before);
 }
 session(async run=>{

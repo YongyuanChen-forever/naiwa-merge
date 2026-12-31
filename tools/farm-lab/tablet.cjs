@@ -19,7 +19,7 @@ module.exports=(files,{here,scripts})=>{
         const last=this.lastCare;`);
     patch('Math.abs(p.y-last.y)<27)return false;', "Math.abs(p.y-last.y)<27)return farmTabletLab.block('防连点');");
     patch('Math.abs(p.y-r.y)<=r.h/2)return false;', "Math.abs(p.y-r.y)<=r.h/2)return farmTabletLab.block('防误购');");
-    patch('if(this.trail.walking)return false;', "if(this.trail.walking)return farmTabletLab.block('过桥');");
+    patch('if(this.trail.walking){this.trail.skip();return true;}', "if(this.trail.walking){farmTabletLab.block('过桥跳过');this.trail.skip();return true;}");
     patch('if(this.pending)return false;', "if(this.pending)return farmTabletLab.block('待提交');");
     patch('if(!this.inVillage(p))return false;', "if(!this.inVillage(p))return farmTabletLab.block(this.blocking?'遮罩':'界外');");
     patch('    move(p:Point){',`    move(p:Point){

@@ -154,6 +154,7 @@ export class FarmPanels {
                 else {toolArt(g,'coin',x+16,y-12,22);ui.word(String(a.sell),x+47,y-12,39,17,wood);}
                 ui.area('stock-product-'+i,x,y,164,103,()=>{
                     if(n)this.products(i,me,now);
+                    else if(a.id==='bee')ui.findProduct(i);
                     else ui.tip('还没有'+a.product);
                 });
             }
@@ -232,7 +233,7 @@ export class FarmPanels {
         if(short){
             const find=()=>product?ui.findProduct(gItem.i):ui.findIngredient(gItem.i,need);
             ui.area('guest-find',80,44,149,163,find);
-            ui.button(product?'去牧舍':'去田地',66,-142,172,find,gold,59,18,'','guest-source');
+            ui.button(product?(LIVESTOCK[gItem.i].id==='bee'?'找蜂箱':'去牧舍'):'去田地',66,-142,172,find,gold,59,18,'','guest-source');
         }
         ui.word(short?'余量 0 / '+gItem.qty+' · 先保留原单':!ok?'请先校准设备日期':back?'返回后不再换单':'只换预留，交付前可回原单一次',0,-75,321,16,wood);
         ui.button('取消',ok||short?-92:0,-142,120,()=>{this.sheet=null;},'#F7E3BC',59,18,'','panel-cancel');
@@ -532,8 +533,8 @@ export class FarmPanels {
             [...rows,...products].forEach((item,k)=>{
                 const {i,qty,have,step,end}=item,isCrop='slot' in item;
                 const y=(total>1?35:7)-k*57,done=step==='stored';
-                const status=done?'已备齐':step==='collect'?'去收取':step==='feed'?'去喂'+LIVESTOCK[i].name:
-                    step==='making'?clock((end-now)/1000)+'后可收':step==='adopt'?'去牧场':
+                const status=done?'已备齐':step==='collect'?'去收取':step==='feed'?(LIVESTOCK[i].id==='bee'?'去摆花':'去喂'+LIVESTOCK[i].name):
+                    step==='making'?clock((end-now)/1000)+'后可收':step==='adopt'?(LIVESTOCK[i].id==='bee'?'找蜂箱':'去牧场'):
                     step==='gather'?'去收获':step==='growing'?clock((end-now)/1000)+'后熟':
                     step==='space'?'田已满':step==='locked'?'种植'+CROPS[i].level+'级解锁':'去种 · 缺 '+(qty-have);
                 if(!done){
@@ -563,7 +564,7 @@ export class FarmPanels {
             }else ui.word(deadline,0,-75,316,15,milk,false);
             if(nextProduct&&(!next||nextProduct.step==='collect'||next.step==='growing'&&nextProduct.step==='feed')){
                 const {i,step}=nextProduct,a=LIVESTOCK[i];
-                const label=step==='collect'?'去收'+a.product:step==='feed'?'去喂'+a.name:'去牧场看'+a.product;
+                const label=a.id==='bee'?(step==='collect'?'去取蜜':step==='feed'?'去摆花':'去看蜂箱'):step==='collect'?'去收'+a.product:step==='feed'?'去喂'+a.name:'去牧场看'+a.product;
                 ui.button(label,-59,-140,182,()=>ui.findProduct(i),gold,55,18,'','meals-ranch');
             }else if(next){
                 ui.button(ingredientButton(next,now),-59,-140,182,()=>ui.findIngredient(next.i,reservedStock(f,now)[next.i]),gold,55,18,'','meals-grow');

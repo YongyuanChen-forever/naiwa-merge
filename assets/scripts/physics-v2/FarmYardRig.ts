@@ -103,7 +103,7 @@ export class YardRig {
             const x=left+rect.width*col/cols,y=top+rect.height*row/rows;
             const weights:Weight[]=[];
             const bind=(joint:Joint,w:number)=>{if(w>0)weights.push({joint,w});};
-            const foot=dog?ramp(y,339,462):frog?ramp(y,316,416):ramp(y,403,451);
+            const foot=dog?ramp(y,339,462):frog?ramp(y,316,394):ramp(y,403,451);
             bind(this.body,1-foot);
             bind(this.head,dog?ramp(y,289,165)*ramp(x,358,220):ramp(y,frog?199:290,frog?124:205));
             if(!frog){
@@ -117,7 +117,10 @@ export class YardRig {
                 bind(this.legs[0],foot*(1-a));bind(this.legs[1],foot*(a-b));
                 bind(this.legs[2],foot*(b-c));bind(this.legs[3],foot*c);
             }else{
-                const second=ramp(x,frog?241:210,frog?268:239);
+                // The soles nearly meet in the source. Split through the
+                // transparent gap, moving left below the rear toe.
+                const edge=264-24*ramp(y,426,440);
+                const second=frog?ramp(x,edge,edge+8):ramp(x,210,239);
                 bind(this.legs[0],foot*(1-second));bind(this.legs[1],foot*second);
                 bind(this.paw,frog?ramp(y,186,222)*ramp(y,310,264)*ramp(x,315,260):
                     ramp(x,296,323)*ramp(y,272,310)*ramp(y,419,375));
@@ -128,7 +131,7 @@ export class YardRig {
     // stride is signed. Opposite paws swing forward together on the dog's trot.
     pose(t:number,stride:number,tilt:number,sniff:number,wave:number,crouch:number,jump:number,wag:number){
         const dog=this.id===1,frog=this.id===2,swing=Math.abs(stride);
-        this.body.turn(stride*.037,0,-swing*11+(dog?35:48)*crouch+sniff*13);
+        this.body.turn(stride*.037,0,-swing*11+(dog?35:frog?27:48)*crouch+sniff*13);
         this.head.turn(tilt-.18*sniff, -sniff*13, (dog?83:25)*sniff+3*Math.sin(3*t));
         const ear=.12*Math.sin(4*t)+.18*stride;
         this.l.turn(ear+.12*sniff);
@@ -137,8 +140,10 @@ export class YardRig {
         this.tail.turn(.44*Math.sin(12*t)*wag);
         for(let i=0;i<this.legs.length;i++){
             const p=(dog?(i===1||i===2):i===0)?stride:-stride;
-            this.legs[i].turn((dog?.22:.31)*p,(dog?8:16)*p+(frog?(i===0?-23:23)*(jump+crouch):0),
-                -Math.max(0,p)*(dog?29:33)-jump*26);
+            // Lift the knee on the passing side without splaying both soles
+            // from the hip. The ground pose uses the source contact points.
+            if(frog)this.legs[i].turn(0,4*p,-10*Math.max(0,p)-jump*12);
+            else this.legs[i].turn((dog?.22:.31)*p,(dog?8:16)*p,-Math.max(0,p)*(dog?29:33)-jump*26);
         }
         const buffer=this.skin.xy;
         let k=0;

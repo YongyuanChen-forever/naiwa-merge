@@ -238,7 +238,7 @@ export function taskBoard(ui:FarmUI,go:(task:FarmTask)=>void,bags:()=>void,
     });
     if(blocked)word('请校准设备时间',0,-238,290,16,'#993D1B');
     else {
-        const toRanch=animals&&herd.length>0;
+        const toRanch=animals&&herd.length>0&&LIVESTOCK[view.animal]?.id!=='bee';
         ui.button(toRanch?'回牧场':'回田地',-82,-237,134,()=>ui.change(toRanch?'ranch':'land'),'#F5DEAE',58,16,'back','tasks-back');
         if(diamonds(me)>=BAG_COST)ui.button('钻石换肥料',79,-237,147,bags,'#D3EDF6',58,16,'feed','task-fertilizer');
         else if(daily.every(t=>t.claimed))word('明日再领钻石',81,-237,148,16,ivy);

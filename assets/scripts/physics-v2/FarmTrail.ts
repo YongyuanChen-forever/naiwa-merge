@@ -56,6 +56,7 @@ export class FarmTrail {
     private readonly feet:Node;
     private readonly rig:YardRig;
     private arriving=-1;
+    private skipping=false;
     private elapsed=-1;
     private fromX=0;
     private fromY=0;
@@ -165,6 +166,7 @@ export class FarmTrail {
         this.walker.parent=overlay.parent;
         this.walker.setSiblingIndex(overlay.getSiblingIndex());
         this.arriving=0;
+        this.advance(0);
     }
     leaveLane(){
         if(this.arriving<0)return;
@@ -172,17 +174,21 @@ export class FarmTrail {
     }
     advance(dt:number){
         if(this.arriving<0)return;
-        const u=(this.arriving+=Math.min(.06,dt))/2.14;
-        if(u>=1){this.leaveLane();return;}
-        const step=u*(footpath.length-1),i=Math.floor(step),t=step-i;
+        this.arriving+=Math.min(.06,dt);
+        const u=Math.min(1,this.arriving/2.14);
+        if(this.arriving>=2.43){this.leaveLane();return;}
+        // Match the bridge cut on the first visible footfall above the tabs.
+        const step=mix(2,footpath.length-1,u),i=Math.min(footpath.length-2,Math.floor(step)),t=step-i;
         const [a,b]=footpath[i],[c,d]=footpath[i+1];
         this.walker.active=true;
         this.walker.setPosition(mix(a,c,t),mix(b,d,t));
-        const size=(.78-.34*u)*Math.min(1,(1-u)*11);
+        const size=(1.04-.60*u)*Math.min(1,(2.43-this.arriving)*9);
         this.walker.setScale(size,size,1);
-        this.bound(i<4||i>=10?-1:1,step/2%1,Math.floor(step/2),this.arriving);
+        this.bound(-1,step/2%1,Math.floor(step/2),this.arriving);
     }
+    skip(){if(this.walking)this.skipping=true;}
     stop(){
+        this.skipping=false;
         this.leaveLane();
         if(!this.walking)return;
         this.walker.active=false;this.elapsed=-1;
@@ -194,7 +200,7 @@ export class FarmTrail {
         const u=lightMotion()?1:Math.min(1,this.elapsed/1.35);
         // On a cache miss stay on the last painted footstep for a short
         // grace period, then hand slow or failed loads to the retry UI.
-        if(u>=1&&(prepared||this.elapsed>=2.2||lightMotion())){this.stop();return true;}
+        if(this.skipping||u>=1&&(prepared||this.elapsed>=2.2||lightMotion())){this.stop();return true;}
         const lead=.26,approach=u<lead;
         const step=approach?u/lead:(u-lead)/(1-lead)*(route.length-1);
         const i=Math.min(route.length-2,Math.floor(step)),f=step-i;
@@ -207,8 +213,11 @@ export class FarmTrail {
         // Frame the bridge, then follow the last few steps around the bend.
         // The user's lens stays untouched and can be restored on interruption.
         const {lens,world}=this.scene,q=ease(Math.min(1,u/.82)),z=mix(lens.zoom,2.1,q);
+        const exit=route[route.length-1],turn=ease(Math.max(0,(u-.55)/.45));
+        const cx=mix(49+77*u,exit[0],turn),cy=mix(215+60*u,footpath[2][1]/z-exit[1],turn);
+        this.walker.setScale(mix(.62,1.04/z,turn),mix(.62,1.04/z,turn),1);
         world.setScale(z,z,1);
-        world.setPosition(mix(lens.x,-(49+77*u)*z,q),mix(lens.y,(215+60*u)*z,q));
+        world.setPosition(mix(lens.x,-cx*z,q),mix(lens.y,cy*z,q));
         return false;
     }
 }

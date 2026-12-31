@@ -109,7 +109,12 @@ async function exercise(browser, origin, width, height, saved, scenario, inset, 
         }, id);
         const hit = async id => {
             if (/^(ranch-|market-animal-|market-zone-|barn-)/.test(id))
-                await page.waitForFunction(()=>farm().ranch.scene.ready,null,{timeout:5000});
+                await page.waitForFunction(id=>{
+                    const f=farm();
+                    if(f.page==='land'&&f.hive&&/^ranch-(confirm|cancel)$/.test(id))
+                        return f.ranch.offer?.i===6&&f.hive.root.activeInHierarchy;
+                    return f.ranch.scene.ready;
+                },id,{timeout:5000});
             return drag(await button(id));
         };
         const field = id => page.evaluate(id => {
@@ -835,6 +840,22 @@ async function riverFull({ page, hit, read, drag }) {
     assert.deepEqual(await read(), before);
 }
 
+// Replay the original 1.1.20 actions with --meadow-120. Never infer
+// compatibility from missing controls in the new build.
+const oldApiary=process.argv.includes('--meadow-120')||process.argv.includes('--before');
+async function hivePoint(page,dx=0,dy=21){
+    await page.waitForFunction(()=>farm().page==='land'&&farm().hive?.root.activeInHierarchy,null,{timeout:4500});
+    return page.evaluate(([dx,dy])=>{
+        const f=farm(),l=f.scene.lens,p=f.hive.root.position;
+        const pt=[l.x+(p.x+dx)*l.zoom,l.y+(p.y+dy)*l.zoom];
+        screenPoint(pt);
+        return pt;
+    },[dx,dy]);
+}
+function honeyReady(page){
+    return oldApiary?page.waitForFunction(()=>farm().ranch.scene.states[6]===2):
+        page.waitForFunction(()=>farm().hive.root.activeInHierarchy&&farm().hive.state===2);
+}
 async function enterPasture(page, drag) {
     assert.ok(!await page.evaluate(() => farm().buttons.some(b => b.id === 'sign-ranch')));
     await drag([144, -255]);
@@ -842,7 +863,13 @@ async function enterPasture(page, drag) {
     const ids = await page.evaluate(() => farm().buttons.map(b => b.id));
     assert.ok(!ids.some(id => id.startsWith('ranch-zone-')));
     assert.ok(ids.includes('barn-small')&&ids.includes('barn-large'));
-    const owned=await page.evaluate(()=>(farm().me.ranch?.pens??[]).flatMap((p,i)=>p.owned?['ranch-pen-'+i]:[]));
+    if(!oldApiary){
+        assert.ok(ids.includes('barn-door'));
+        assert.ok(!ids.includes('ranch-bubble-6'));
+        assert.equal(await page.evaluate(()=>farm().hive.root.activeInHierarchy),false);
+    }
+    const owned=await page.evaluate(old=>(farm().me.ranch?.pens??[]).flatMap((p,i)=>
+        p.owned&&(old||i!==6)?['ranch-pen-'+i]:[]),oldApiary);
     assert.deepEqual(ids.filter(id => id.startsWith('ranch-pen-')).sort(),owned.sort());
 }
 async function overview(page,hit){
@@ -1669,11 +1696,12 @@ async function gateToHoney({page,read,hit,go,drag,capture}){
     assert.equal((await read()).stock[0],initial.stock[0]-35);
     await build(4);
     await hit('build-shop');await hit('market-animal-6');await hit('ranch-confirm');
-    await pauseTap(page);await hit('ranch-pen-6');await hit('ranch-confirm');
+    const apiary=()=>oldApiary?hit('ranch-pen-6'):hivePoint(page).then(p=>drag(p));
+    await pauseTap(page);await apiary();await hit('ranch-confirm');
     await page.evaluate(()=>advance(1081000));
-    await page.waitForFunction(()=>farm().ranch.scene.states[6]===2);
+    await honeyReady(page);
     await capture('83-first-nectar');
-    await hit('ranch-pen-6');await capture('84-first-honey');
+    await apiary();await capture('84-first-honey');
     const end=await read();
     assert.equal(end.stock[8],3);assert.equal(end.ranch.pens[6].stock,1);
     assert.equal(end.coins,starter.coins-320-450);
@@ -1726,26 +1754,30 @@ async function barnBuild({page,read,drag,hit,button,capture}){
     await expand('small',3,100);await expand('small',4,180);
     await pauseTap(page);await capture('63-barn');
     await hit('build-shop');await hit('market-animal-6');await capture('64-bee');
-    await hit('ranch-confirm');await button('barn-home');
+    await hit('ranch-confirm');
+    const apiary=()=>oldApiary?button('ranch-pen-6'):hivePoint(page);
+    if(oldApiary)await button('barn-home');
+    else await apiary();
     assert.equal((await read()).coins,before.coins-280-450);
     await pauseTap(page);
-    const pen=await button('ranch-pen-6');
+    const pen=await apiary();
     await drag(pen,[pen[0]+72,pen[1]-38]);
     assert.equal(await page.evaluate(()=>farm().ranch.open),false);
-    await hit('ranch-pen-6');await capture('65-flower');await hit('ranch-confirm');
+    await drag(await apiary());await capture('65-flower');await hit('ranch-confirm');
     const start=await read();
     assert.equal(start.stock[8],before.stock[8]-1);
     assert.ok(start.ranch.pens[6].readyAt>epoch);
-    await pauseTap(page);await hit('ranch-pen-6');
+    await pauseTap(page);await drag(await apiary());
     assert.deepEqual(await read(),start);
     await page.evaluate(()=>advance(1081000));
-    await page.waitForFunction(()=>farm().ranch.scene.states[6]===2);
+    await honeyReady(page);
     await capture('66-honey');
-    const bee=await button('ranch-pen-6');await drag(bee);await drag(bee);
+    const bee=await apiary();await drag(bee);await drag(bee);
     const picked=await read();
     assert.equal(picked.ranch.pens[6].stock,1);
     assert.equal(picked.ranch.collected,start.ranch.collected+1);
-    await hit('barn-home');
+    if(oldApiary)await hit('barn-home');
+    else await enterPasture(page,drag);
     await expand('large',3,140);await expand('large',4,250);
     await hit('build-shop');await hit('market-animal-7');await hit('ranch-confirm');
     await pauseTap(page);await hit('ranch-pen-7');await hit('ranch-grass');await hit('ranch-confirm');
@@ -1932,5 +1964,5 @@ async function main() {
         await browser?.close();
     }
 }
-module.exports={serve,save,key,exercise,epoch};
+module.exports={serve,save,key,exercise,epoch,oldApiary,hivePoint};
 if(require.main===module)main().catch(error => { console.error(error); process.exitCode = 1; });

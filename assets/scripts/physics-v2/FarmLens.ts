@@ -13,7 +13,7 @@ export const PICNIC_SITE={x:-6,y:-382,scale:.60} as const;
 // Both the editor and the village use the same physical objects and ground anchors.
 export const YARD_X=[0,-110,110] as const;
 export const yardBase=PICNIC_SITE.y-24;
-export const yardView={zoom:1.36,y:-15} as const;
+export const yardView={zoom:1.36,y:19} as const;
 const seats=[[0],[-52,43],[-86,83,0]] as const;
 export const picnicSeats=(stage:number)=>stage===0?[]:seats[stage<=1?0:stage===2?1:2];
 export const picnicVisible=(panY:number,zoom:number)=>panY+(PICNIC_SITE.y+PICNIC_SITE.scale*85)*zoom> -300;

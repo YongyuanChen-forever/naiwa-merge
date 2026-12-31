@@ -1,5 +1,5 @@
 'use strict';
-// Node 24. Compare both revisions with identical calendars and decisions. All
+// Node 24. Compare three revisions with identical calendars and decisions. All
 // actions mutate private makeFarm() instances only, with no access to a save.
 const assert = require('node:assert/strict');
 const {registerHooks} = require('node:module');
@@ -10,6 +10,7 @@ const {mkdirSync, writeFileSync, readFileSync} = require('node:fs');
 const root = resolve(__dirname, '..'), src = 'assets/scripts/physics-v2/';
 const dir = pathToFileURL(resolve(root, src)).href + '/';
 const baseline = '0cc38ee173714fdfb72b84bd8380b9daf4cba459';
+const meadow = 'bc8f8ce557e129edd9b0629c69f7d523661cf0e5';
 const first = Date.UTC(2026, 0, 5, 0), minute = 60000, day = minute * 1440;
 const sessions = {twice: [[8,4],[20,4]], three: [[8,3],[13,3],[20,3]], active: [[8,120]]};
 const stamp = t => 'D'+(Math.floor((t-first)/day)+1)+' '+new Date(t+8*60*minute).toISOString().slice(11,16);
@@ -24,20 +25,21 @@ registerHooks({
         return next(id,ctx);
     },
     load(url,ctx,next) {
-        if(url.startsWith(dir)&&url.endsWith('?baseline')) {
+        if(url.startsWith(dir)&&(url.endsWith('?baseline')||url.endsWith('?meadow'))) {
+            const revision=url.endsWith('?meadow')?meadow:baseline;
             const file = src + url.slice(dir.length).split('?')[0];
             return {shortCircuit:true,format:'module-typescript',
-                source:execFileSync('git',['show',baseline+':'+file],{cwd:root,encoding:'utf8',windowsHide:true})};
+                source:execFileSync('git',['show',revision+':'+file],{cwd:root,encoding:'utf8',windowsHide:true})};
         }
         return next(url,ctx);
     }
 });
-async function runtime(old) {
-    const get = name=>import(dir+'Farm'+name+'.ts'+(old?'?baseline':''));
+async function runtime(suffix='') {
+    const get = name=>import(dir+'Farm'+name+'.ts'+suffix);
     return {...await get('Core'), ...await get('Supply'), validFarm:(await get('Book')).validFarm};
 }
 
-function week(api, houseOf, schedule, route, ration, strategy='fallback') {
+function week(api, houseOf, schedule, route, ration, strategy='fallback', observe) {
     const mixed=route!=='hen',old=!api.upgradeAction;
     const {act, makeFarm, farmTasks, CROPS, LIVESTOCK, order, spareFeed, husbandry, sellableProduct, reservedStock,
         penOf, ranchQuote, dailyMenu, saleQuote, dayOf, ranchOpen, barnLimit, areaCost, areaLevel, PICNIC} = api;
@@ -53,6 +55,7 @@ function week(api, houseOf, schedule, route, ration, strategy='fallback') {
         assert.ok(left>0);
         const before=f.coins, level=f.level, herd=husbandry(f).level, hadRanch=ranchOpen(f);
         act(f,{type,...args},now);
+        if(observe)observe(f,type,args,now);
         if(!hadRanch&&ranchOpen(f))summary.gate=stamp(now);
         if(level!==f.level) summary.levels['crop'+f.level]=stamp(now);
         if(herd!==husbandry(f).level) summary.levels['herd'+husbandry(f).level]=stamp(now);
@@ -317,21 +320,40 @@ function pricing(api) {
 
 async function main() {
     const output=process.argv[2], all=[];
-    const current=await runtime(false), prior=await runtime(true);
+    const current=await runtime(), prior=await runtime('?baseline'), previous=await runtime('?meadow');
+    const {speciesFamiliarity}=await import(dir+'FarmFriendship.ts');
     assert.ok(current.canDeliver&&current.guestPrice&&current.signatureDish&&current.canSwitch,'1.1.19 market rules required');
     assert.deepEqual(current.CROPS,prior.CROPS);
     assert.deepEqual(current.LIVESTOCK,prior.LIVESTOCK);
-    for(const old of [true,false]){
-        const api=old?prior:current;
-        const version=old?'1.1.19':'1.1.20';
+    assert.deepEqual(current.CROPS,previous.CROPS);
+    assert.deepEqual(current.LIVESTOCK,previous.LIVESTOCK);
+    const affinity=[];
+    for(const [version,api] of [['1.1.19',prior],['1.1.20',previous],['1.1.21',current]]){
+        const old=api===prior;
+        function run(schedule,route,ration,strategy='fallback'){
+            const counts=current.LIVESTOCK.map(()=>0),firstResponse={},closeResponse={};
+            function observe(f,type,args,now){
+                if(type!=='collectAnimal')return;
+                const a=current.LIVESTOCK[args.slot],n=++counts[args.slot];
+                assert.equal(speciesFamiliarity(f,a.id),n>=10?2:n>=3?1:0);
+                if(n===3)firstResponse[a.id]=stamp(now);
+                if(n===10)closeResponse[a.id]=stamp(now);
+            }
+            const result=week(api,api.houseOf??current.houseOf,schedule,route,ration,strategy,api===current?observe:undefined);
+            if(api===current){
+                const control=all.find(r=>r.version==='1.1.20'&&r.schedule===schedule&&r.route===route&&r.ration===ration&&r.strategy===strategy);
+                assert.deepEqual({version:'1.1.20',...result},control,'1.1.20 economic parity');
+                affinity.push({schedule,route,ration,strategy,firstResponse,closeResponse});
+            }
+            all.push({version,...result});
+        }
         for(const key of Object.keys(sessions)){
             for(const route of ['hen','small','large','both']){
                 for(const ration of old||route==='hen'?['crop']:['crop','grass','grassOnly']){
-                    const result=week(api,current.houseOf,key,route,ration);
-                    all.push({version,...result});
+                    run(key,route,ration);
                 }
             }
-            if(!old)for(const policy of ['never','always'])all.push({version,...week(api,current.houseOf,key,'both','grass',policy)});
+            if(!old)for(const policy of ['never','always'])run(key,'both','grass',policy);
         }
     }
     console.table(all.map(r=>{
@@ -360,24 +382,28 @@ async function main() {
         }
     }
     for(const schedule of Object.keys(sessions)){
-        const [a,b]=all.filter(r=>r.schedule===schedule&&r.route==='hen');
+        const [a,b,c]=all.filter(r=>r.schedule===schedule&&r.route==='hen');
         const economics=({barn,...day})=>day;
         assert.deepEqual(a.days.map(economics),b.days.map(economics),'one-hen strategy stays affordable');
-        const both=all.find(r=>r.schedule===schedule&&r.route==='both'&&r.ration==='grass');
-        assert.equal(both.upgrades.reduce((a,b)=>a+b.cost,0),775);
-        assert.equal(both.days.at(-1).owned,8);
+        assert.deepEqual(b.days,c.days,'1.1.21 single hen must retain the entire budget');
+        for(const version of ['1.1.20','1.1.21']){
+            const both=all.find(r=>r.version===version&&r.schedule===schedule&&r.route==='both'&&r.ration==='grass');
+            assert.equal(both.upgrades.reduce((a,b)=>a+b.cost,0),775);
+            assert.equal(both.days.at(-1).owned,8);
+        }
     }
     const prices=pricing(current);
+    assert.deepEqual(prices,pricing(previous));
     for (const row of all)for(const price of prices){
         const name=price.actions===1?'普通 '+price.label:price.label in row.meals?price.label:'熟客 '+price.label+'×1';
         if(row.prices[name])assert.equal(row.prices[name].reward,price.reward);
     }
-    const files=['FarmCore.ts','FarmGrowth.ts','FarmSupply.ts','FarmDaily.ts','FarmCatalog.ts','FarmBook.ts'];
+    const files=['FarmCore.ts','FarmGrowth.ts','FarmSupply.ts','FarmDaily.ts','FarmCatalog.ts','FarmBook.ts','FarmFriendship.ts'];
     const sha=file=>require('node:crypto').createHash('sha256').update(readFileSync(file)).digest('hex');
     const hashes=Object.fromEntries([...files.map(f=>src+f),'tools/farm-week.cjs'].map(f=>[f,sha(resolve(root,f))]));
     if(output){
         mkdirSync(output,{recursive:true});
-        writeFileSync(resolve(output,'week.json'),JSON.stringify({baseline,hashes,sessions,first,prices,all},null,2)+'\n');
+        writeFileSync(resolve(output,'week.json'),JSON.stringify({baseline,meadow,hashes,sessions,first,prices,all,affinity},null,2)+'\n');
     }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

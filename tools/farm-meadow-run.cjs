@@ -15,7 +15,7 @@ function fixture({owned=8,barn=3,coins=2300,feed=0,ready=[],...patch}={}){
             pens:Array.from({length:8},(_,i)=>({owned:i<owned,readyAt:i>=owned?0:ready.includes(i)?epoch-1:feed?epoch+feed:0,stock:0}))}}:{}),
         ...patch});
 }
-async function session(run){
+async function session(run,beforeLoad){
     const {chromium}=require(process.env.V2_PLAYWRIGHT);
     const {server,origin}=await serve(root);
     const browser=await chromium.launch({headless:true,executablePath:process.env.V2_CHROME,
@@ -24,6 +24,7 @@ async function session(run){
         console.log(browser.version(),root);
         await run((scene,data=fixture(),w=390,h=844,inset)=>exercise(browser,origin,w,h,data,scene,inset,epoch,async page=>{
             await page.addInitScript(()=>{window.coldStart=performance.now();});
+            if(beforeLoad)await beforeLoad(page);
         }));
     } finally{await browser.close();server.close();}
 }

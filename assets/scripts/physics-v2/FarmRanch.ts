@@ -1,3 +1,4 @@
+import {speciesFamiliarity,type Familiarity} from './FarmFriendship';
 import {GROWTH_RULES} from './FarmCatalog';
 import {taskSign} from './FarmTasks';
 import type {Node} from 'cc';
@@ -16,6 +17,7 @@ interface Offer {kind:Trade;i:number;action:Action}
 const sectionSize=2,shopSections=Math.ceil(LIVESTOCK.length/sectionSize);
 const gateCrop=CROPS.findIndex(c=>c.id===GROWTH_RULES.ranchGate);
 const firstPen=LIVESTOCK.findIndex(a=>a.id==='hen');
+const apiary=LIVESTOCK.findIndex(a=>a.id==='bee');
 const minutes=(i:number)=>LIVESTOCK[i].time/60+' 分钟';
 
 function requirements(f:Farm,i:number){
@@ -45,6 +47,7 @@ export class FarmRanch {
     readonly scene:Pasture;
     private shopPage=0;
     private room:House|null=null;
+    private door=false;
     private plan:Action|null=null;
     private grazers=false;
     private selected=-1;
@@ -52,10 +55,10 @@ export class FarmRanch {
     private readonly targets=new Map<string,number>();
     private spawnY=0;
     private cameraDown:{x:number;y:number;cx:number;cy:number;drag:boolean}|null=null;
-    overview(){this.scene.camera.home();this.room=this.plan=null;this.grazers=false;this.focusSlot=-1;this.cameraDown=null;}
+    overview(){this.scene.camera.home();this.room=this.plan=null;this.door=false;this.grazers=false;this.focusSlot=-1;this.cameraDown=null;}
     startPan(p:{x:number;y:number}){
         const c=this.scene.camera;
-        if(!this.room&&c.zoom>1&&p.y<225&&p.y> -286)this.cameraDown={...p,cx:c.x,cy:c.y,drag:false};
+        if(!this.room&&!this.door&&c.zoom>1&&p.y<225&&p.y> -286)this.cameraDown={...p,cx:c.x,cy:c.y,drag:false};
     }
     movePan(p:{x:number;y:number}){
         const a=this.cameraDown;
@@ -90,8 +93,10 @@ export class FarmRanch {
     focus(slot:number,settle=2){
         if(!LIVESTOCK[slot])return;
         this.shopPage=Math.floor(slot/sectionSize);this.selected=slot;
-        this.room=this.plan=null;this.grazers=false;
-        this.scene.camera.focus(this.scene.hitCenter(slot));this.scene.stop(slot,settle);
+        this.room=this.plan=null;this.door=false;this.grazers=false;
+        if(pens[slot].placed){
+            this.scene.camera.focus(this.scene.hitCenter(slot));this.scene.stop(slot,settle);
+        }else this.scene.camera.home();
         this.lastAnimal=this.focusSlot=slot;this.focusTime=2;
     }
     shadeBadges(y:number,h:number){this.scene.shadeBadges(y,h);}
@@ -130,29 +135,29 @@ export class FarmRanch {
         else ui.word('正在准备牧场…',0,0,220,19,brown);
         return false;
     }
-    prepare(){this.scene.load();}
+    prepare(){this.scene.welcome();this.scene.load();}
     get prepared(){return this.scene.ready||this.scene.error;}
     get ready(){return this.scene.ready;}
-    get open(){return !!this.offer||this.lockedSlot!=null;}
+    get open(){return this.door||!!this.offer||this.lockedSlot!=null;}
     stopFlights(){this.scene.stopFlights();}
-    reset(){this.grazers=false;this.room=this.plan=null;this.offer=null;this.lockedSlot=null;this.focusSlot=-1;}
+    reset(){this.grazers=false;this.room=this.plan=null;this.door=false;this.offer=null;this.lockedSlot=null;this.focusSlot=-1;}
     hide(){this.scene.hide();}
     hit<T extends {id:string;x:number;y:number;w:number;h:number}>(p:{x:number;y:number},buttons:T[]){
         // Preserve the down-time slot. A visible product takes precedence over
         // the character below, then resolve overlapping bodies by foot depth.
-        let body:T|undefined,other:T|undefined,depth=Infinity;
+        let body:T|undefined,bubble:T|undefined,other:T|undefined,depth=Infinity,nearest=24;
         for(const b of buttons){
             if(Math.abs(p.x-b.x)>b.w/2||Math.abs(p.y-b.y)>b.h/2)continue;
             const i=this.targets.get(b.id);
             if(i===undefined){
-                if(b.id==='barn-blank'||b.id==='barn-grass'||b.id==='barn-small'||b.id==='barn-large'){
+                if(b.id==='barn-blank'||b.id==='barn-grass'||b.id==='barn-small'||b.id==='barn-large'||b.id==='barn-door'){
                     other=other??b;continue;
                 }
                 return b;
             }
             const distance=Math.hypot(p.x-b.x,p.y-b.y);
             if(b.id.startsWith('ranch-bubble')){
-                if(distance<=24)return b;
+                if(distance<=nearest){nearest=distance;bubble=b;}
                 continue;
             }
             if(distance>b.w*.58)continue;
@@ -161,7 +166,7 @@ export class FarmRanch {
             const y=this.scene.hitCenter(i).y+(distance>b.w*.4?400:0);
             if(y<depth){body=b;depth=y;}
         }
-        return body??other;
+        return bubble??body??other;
     }
     press(id:string){
         const slot=this.targets.get(id);
@@ -250,26 +255,32 @@ export class FarmRanch {
             this.overview();ui.change('animals');
         };
         const can=to<=barnLimit(me,h),cost=upgradeCost(h,to);
-        const title=(small?'小':'大')+'动物舍 · '+from+' 级';
+        const forHive=small&&this.selected===apiary&&!!next;
+        const title=forHive?'小舍 '+from+' 级 · '+barnStep(apiary)+' 级开蜂箱':(small?'小':'大')+'动物舍 · '+from+' 级';
         plaque(ui,0,-148,356,282);
         ui.word(title,0,-36,230,21,brown);
         const available=guests.filter(a=>barnStep(a.slot)<=from);
         available.forEach((a,j)=>{
             const x=(j-(available.length-1)/2)*80,i=a.slot;
-            dot(ui.g,x,28,30,brown);dot(ui.g,x,29,28,milk);this.scene.portrait(x,32,i,54);
+            dot(ui.g,x,28,30,brown);dot(ui.g,x,29,28,milk);
+            if(i===apiary)cropIcon(ui.g,x,31,a.feed,46);
+            else this.scene.portrait(x,32,i,54);
             if(penOf(me,i).owned){
                 dot(ui.g,x+20,10,11,green);toolArt(ui.g,'check',x+20,10,18);
             }else ui.word('+',x+22,10,25,23,green);
             ui.area('build-guest-'+i,x,29,76,65,()=>{
-                if(penOf(me,i).owned)this.focus(i);else visit(i);
+                if(!penOf(me,i).owned)visit(i);
+                else if(i===apiary)ui.findProduct(i);
+                else this.focus(i);
             });
         });
         const close=()=>this.overview();
         const target=available.find(a=>a.slot===this.selected)??available.find(a=>!penOf(me,a.slot).owned)??available[available.length-1];
         if(next){
             this.scene.preview(h,to,-101,-107,103);
-            this.scene.portrait(-7,-103,next.slot,82);
-            const change=small?['小坡道','侧门草窝','檐下花架']:['加宽草槽','木踏台','高棚'];
+            if(next.slot===apiary)cropIcon(ui.g,-7,-101,next.feed,63);
+            else this.scene.portrait(-7,-103,next.slot,82);
+            const change=small?['干草窝','谷物箱','田边蜂箱']:['木食槽','干草捆','麦穗架'];
             ui.word(change[to-2],102,-80,134,18,brown);
             ui.word(next.name+'另付 '+next.cost,102,-115,132,16,green);
             const left=me.coins-cost,more=next.cost-left;
@@ -280,7 +291,7 @@ export class FarmRanch {
             if(stale)ui.button('返回',71,-236,167,close,green,57,18,'','build-close');
             else if(!can)ui.button('查看等级',71,-236,167,ui.levels,green,57,18,'','build-levels');
             else if(left<0)ui.button('去仓库',71,-236,167,()=>ui.change('stock'),green,57,18,'','build-warehouse');
-            else ui.button('扩建 '+cost,71,-236,167,()=>{
+            else ui.button((forHive?'升到 '+to+' 级 · ':'扩建 ')+cost,71,-236,167,()=>{
                 if(!this.plan||this.room!==h)return;
                 if(ui.play(this.plan)){
                     this.scene.builtRoom(h,to);this.plan=null;
@@ -291,7 +302,7 @@ export class FarmRanch {
             },green,57,18,'','build-confirm');
         }else{
             this.scene.preview(h,from,0,-107,126);
-            ui.word('已满级',0,-166,210,17,green);
+            ui.word(small?'田边蜂箱 · 已满级':'已满级',0,-166,210,17,green);
             ui.button('查看住户',0,-236,198,()=>visit(target.slot),green,57,18,'','build-shop');
         }
         ui.area('barn-blank',0,124,390,243,close);
@@ -315,17 +326,24 @@ export class FarmRanch {
         ui.button('牧产',129,279,104,ui.showProducts,milk,47,17,'','barn-stock');
         productArt(g,99,280,0,28);
         if(this.room){this.model(ui,this.room);return;}
-        if(z===1){
-            for(const h of ['small','large'] as const){
-                const x=h==='small'?-100:94;
-                const level=me.houses[h];
-                const first=LIVESTOCK.find(a=>houseOf(a.slot)===h)!;
-                plaque(ui,x,215,111,41,'#FFE5AC');
-                this.scene.portrait(x-34,216,first.slot,39);
-                ui.word((h==='small'?'小舍':'大舍')+' '+level,x+17,215,67,17,brown);
-                ui.area('barn-'+h,x,204,160,82,()=>this.openHouse(ui,h));
+        // Hit boxes follow the same painting as the floor. Project and clip
+        // after panning, including when focused on an animal near a doorway.
+        const floor=(id:string,x:number,w:number,open:()=>void)=>{
+            const pos=cam.project(x,148),l=Math.max(-194,pos.x-z*w/2),r=Math.min(194,pos.x+z*w/2);
+            const b=Math.max(-289,pos.y-46*z),t=Math.min(242,pos.y+46*z);
+            if(r-l>12&&t-b>12)ui.area(id,(r+l)/2,(t+b)/2,r-l,t-b,open);
+        };
+        for(const h of ['small','large'] as const){
+            const x=h==='small'?-87:87;
+            const first=LIVESTOCK.find(a=>houseOf(a.slot)===h)!;
+            if(z===1){
+                plaque(ui,x,184,86,34,'#FFE5AC');
+                this.scene.portrait(x-25,186,first.slot,36);
+                ui.word((h==='small'?'小':'大')+' '+me.houses[h]+' ›',x+13,184,49,16,brown);
             }
+            floor('barn-'+h,x,112,()=>this.openHouse(ui,h));
         }
+        floor('barn-door',0,62,()=>{this.scene.stopFlights();this.door=true;});
         const grass=grassState(me,now),turf=cam.project(lawn[0]+12,lawn[1]-62);
         if(Math.abs(turf.x)<139&&turf.y> -257&&turf.y<215){
             plaque(ui,turf.x,turf.y,101,42,this.grazers?gold:milk);
@@ -352,16 +370,7 @@ export class FarmRanch {
             const center=Math.abs(q.x)<=194&&q.y<=229&&q.y>= -274;
             if(bubble&&!center&&p.readyAt&&this.away<0)this.away=i;
             ui.area(id,q.visible&&(!bubble||center)?(bubble?q.bx:q.x):10000,bubble?q.by:q.y,size,size,()=>{
-                this.lastAnimal=i;this.spawnY=bubble?q.by:q.y;
-                this.grazers=false;
-                if(p.readyAt&&p.readyAt<=now){
-                    if(ui.play({type:'collectAnimal',slot:i,quote:ranchQuote(me,i,now)}))this.scene.collect(i);
-                }else if(p.readyAt){
-                    this.scene.react(i);
-                    const sec=Math.ceil((p.readyAt-now)/1000);
-                    ui.tip((a.id==='bee'?'采蜜中':a.product)+' · 还需 '+Math.floor(sec/60)+'分'+sec%60+'秒');
-                }else if(houseOf(i)==='large'||spareFeed(me,i,now))this.ask(ui,'feedAnimal',i);
-                else ui.findIngredient(a.feed,reservedStock(me,now)[a.feed]+1,i);
+                this.visit(ui,i,bubble?q.by:q.y);
             });
         }
         if(this.away>=0){
@@ -370,6 +379,29 @@ export class FarmRanch {
             ui.area('barn-ready',145,-260,81,61,()=>this.focus(this.away));
         }
         if(z>1||this.grazers)ui.area('barn-blank',0,-20,390,538,()=>this.overview());
+    }
+    // A flower plot and a pasture animal use the same quoted transactions.
+    // The apiary has no actor, collision body, feed balloon or flight here.
+    hive(ui:FarmUI,y:number){
+        if(apiary<0||!ranchOpen(ui.me))return;
+        if(!penOf(ui.me,apiary).owned){ui.change('animals');this.focus(apiary);return;}
+        this.visit(ui,apiary,y);
+    }
+    bond(i:number,rank:Familiarity,milestone:boolean){
+        if(pens[i]?.placed)this.scene.greet(i,rank,milestone);
+    }
+    private visit(ui:FarmUI,i:number,y:number){
+        const {me,now}=ui,p=penOf(me,i),a=LIVESTOCK[i];
+        if(!p.owned)return;
+        this.lastAnimal=i;this.spawnY=y;this.grazers=false;
+        if(p.readyAt&&p.readyAt<=now){
+            if(ui.play({type:'collectAnimal',slot:i,quote:ranchQuote(me,i,now)})&&i!==apiary)this.scene.collect(i);
+        }else if(p.readyAt){
+            if(i!==apiary)this.bond(i,speciesFamiliarity(me,a.id),false);
+            const sec=Math.ceil((p.readyAt-now)/1000);
+            ui.tip((i===apiary?'采蜜中':a.product)+' · 还需 '+Math.floor(sec/60)+'分'+sec%60+'秒');
+        }else if(houseOf(i)==='large'||spareFeed(me,i,now))this.ask(ui,'feedAnimal',i);
+        else ui.findIngredient(a.feed,reservedStock(me,now)[a.feed]+1,i);
     }
     private inspect(i:number){
         this.scene.stopFlights();
@@ -396,6 +428,19 @@ export class FarmRanch {
         return '牧草还需 '+Math.max(1,Math.ceil((next-ui.now)/60000))+' 分钟';
     }
     drawer(ui:FarmUI){
+        if(this.door){
+            ui.modal(49,110,()=>this.overview());
+            for(const h of ['small','large'] as const){
+                const x=h==='small'?-85:85;
+                const first=LIVESTOCK.find(a=>houseOf(a.slot)===h)!;
+                plaque(ui,x,49,154,82);
+                this.scene.portrait(x-39,51,first.slot,69);
+                ui.word(h==='small'?'小动物':'大动物',x+28,63,81,19,ink);
+                ui.word(ui.me.houses[h]+' 级 ›',x+28,36,69,17,brown);
+                ui.area('door-'+h,x,49,154,82,()=>this.openHouse(ui,h));
+            }
+            return;
+        }
         if(this.lockedSlot!=null){this.unlockInfo(ui,this.lockedSlot);return;}
         const offer=this.offer;
         if(!offer)return;
@@ -464,7 +509,8 @@ export class FarmRanch {
             if(this.offer!==offer)return;
             this.reset();
             if(ui.play(action)){
-                if(buy){ui.change('ranch');this.overview();this.scene.enter(i);this.focus(i,.48);}
+                if(bee){if(buy)ui.findProduct(i);}
+                else if(buy){ui.change('ranch');this.overview();this.scene.enter(i);this.focus(i,.48);}
                 else this.scene.feed(i,false);
             }
         },green,55,18,'','ranch-confirm');

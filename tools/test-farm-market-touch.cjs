@@ -6,7 +6,7 @@ const path=require('node:path');
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
 const {load,memory,valid,versions,BACK}=require('./test-farm-compat.cjs');
-const {serve,exercise,epoch,key}=require('./test-farm-touch.cjs');
+const {serve,exercise,epoch,key,hivePoint,oldApiary}=require('./test-farm-touch.cjs');
 const oldVersion='7bca6ab470162651b209f9350a73647e802a16d0';
 const stamp=s=>createHash('sha256').update(s).digest('hex');
 const GOAT=5,ALPACA=7,HEN=0,WHEAT=6,MELON=11;
@@ -141,6 +141,115 @@ async function mealArt(ui,spec){
     for(const i of spec.crops)assert.deepEqual([before.stock[i],served.stock[i]],[1,0]);
     if(spec.animal!==undefined)assert.deepEqual([before.ranch.pens[spec.animal].stock,served.ranch.pens[spec.animal].stock],[1,0]);
 }
+// Same archived honey recipe as the meal audit. A separate disposable copy
+// exercises missing feed, restocking, harvesting and filling the hive.
+async function sunflower({page,read,hit,button,go,drag,capture}){
+    const original=await read();
+    const hive=async()=>{
+        await page.evaluate(()=>advance(420));
+        await drag(await hivePoint(page));
+    };
+    assert.equal(original.stock[8],0);
+    assert.equal(original.seeds[8],0);
+    await capture('bank-01-idle');
+    await hive();
+    await button('return-animal-6');
+    assert.deepEqual(await read(),original);
+    assert.equal(await page.evaluate(()=>farm().follow),'plant');
+    await capture('bank-02-need');
+    await go(0);
+    await button('market-confirm-refill');
+    assert.deepEqual(await read(),original);
+    await hit('market-confirm-refill');
+    const planted=await read();
+    assert.equal(planted.coins,original.coins-38);
+    assert.equal(planted.plots[0].crop,8);
+    assert.deepEqual(planted.ranch,original.ranch);
+    await hit('return-animal-6');
+    await hive();
+    assert.equal(await page.evaluate(()=>farm().slot),0);
+    await page.evaluate(()=>advance(7200500));
+    await page.waitForTimeout(1120);
+    await capture('bank-03-ripe');
+    await go(0);
+    const harvested=await read();
+    assert.ok(harvested.stock[8]>0);
+    await hit('return-animal-6');
+    await hive();
+    await capture('bank-04-confirm');
+    await hit('ranch-cancel');
+    assert.deepEqual(await read(),harvested);
+    await hive();
+    await hit('ranch-confirm');
+    const fed=await read(),bee=fed.ranch.pens[6];
+    assert.equal(bee.readyAt,fed.ranch.at+1080000);
+    assert.equal(fed.stock[8],harvested.stock[8]-1);
+    await hive();
+    await capture('bank-05-producing');
+    assert.deepEqual(await read(),fed);
+    await page.evaluate(()=>advance(1080500));
+    await page.waitForFunction(()=>farm().hive.state===2);
+    await capture('bank-06-ready');
+    const pt=await hivePoint(page);
+    await drag(pt);await drag(pt);
+    const picked=await read();
+    assert.equal(picked.ranch.pens[6].stock,bee.stock+1);
+    assert.equal(picked.ranch.pens[6].readyAt,0);
+    assert.equal(picked.tasks.herd.bee.collectAnimal.count,fed.tasks.herd.bee.collectAnimal.count+1);
+    assert.equal(picked.coins,harvested.coins);
+    assert.deepEqual(picked.stock,fed.stock);
+    await capture('bank-07-collected');
+}
+// Narrow regression for blank honey inventory on the 1.1.21 field layout.
+// Reuse the 1.1.18 shop + migration harness for three states of the same slot.
+async function honeySources(browser,origin,folder){
+    const old=await load(18),rows=[];
+    for(const [width,height,inset] of screens){
+        if(!widthFilter.includes(width))continue;
+        for(const state of ['upgrade','adopt','owned']){
+            const data=prepare(old,epoch,{barn:state==='upgrade'?1:3,orders:2,collected:63,level:15});
+            data.self.stock[8]=1;
+            const {p,play}=store(old,data,epoch);
+            if(state==='owned')play(epoch,'adopt',6,{cost:450});
+            await exercise(browser,origin,width,height,p.raw,async function honeySource({page,hit,read,capture,button,drag}){
+                await hit('tab2');await hit('stock-products');
+                const before=await read();
+                assert.equal(before.ranch.pens[6]?.stock??0,0);
+                await hit('stock-product-6');
+                if(state==='owned'){
+                    const pt=await hivePoint(page);
+                    await capture('source-owned');
+                    await drag(pt);
+                    await button('ranch-confirm');
+                    await hit('ranch-cancel');
+                }else if(state==='adopt'){
+                    await page.waitForFunction(()=>farm().buttons.some(b=>b.id==='market-animal-6'),null,{timeout:6000});
+                    assert.equal(await page.evaluate(()=>farm().page),'animals');
+                    await capture('source-adopt');
+                    await hit('market-animal-6');
+                    await button('ranch-confirm');
+                    await hit('ranch-cancel');
+                }else{
+                    await page.waitForFunction(()=>farm().buttons.some(b=>b.id==='build-confirm'),null,{timeout:6000});
+                    assert.equal(await page.evaluate(()=>farm().ranch.room),'small');
+                    assert.equal(before.houses.small,2);
+                    await button('build-guest-2');
+                    assert.equal(await page.evaluate(()=>farm().buttons.some(b=>b.id==='build-guest-6')),false);
+                    await capture('source-upgrade');
+                }
+                const after=await read();
+                assert.deepEqual(after.ranch,before.ranch);
+                assert.deepEqual(after.houses,before.houses);
+                assert.equal(after.coins,before.coins);
+                assert.deepEqual(after.stock,before.stock);
+                rows.push({state,width,height,page:await page.evaluate(()=>farm().page),spent:0});
+            },inset);
+        }
+    }
+    assert.equal(rows.length,3*widthFilter.length);
+    fs.writeFileSync(path.join(folder,'honey-sources.json'),JSON.stringify(rows,null,2)+'\n');
+}
+
 async function fixtures() {
     assert.equal(versions[18],oldVersion,'tests must use the exact 1.1.18 reader');
     const old=await load(18);
@@ -498,12 +607,12 @@ function gallery(folder,report){
         }
     }
     const html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-        '<title>奶家农场 1.1.20 · 操作对照</title><style>body{max-width:1240px;margin:auto;padding:4vw;color:#254634;background:#fff9ea;font:16px/1.6 system-ui,sans-serif}'+
+        '<title>奶家农场 1.1.21 · 操作对照</title><style>body{max-width:1240px;margin:auto;padding:4vw;color:#254634;background:#fff9ea;font:16px/1.6 system-ui,sans-serif}'+
         'a{color:#116344;text-decoration:none}h2{padding-top:2em;border-bottom:1px solid #dacfac}h2 a{font-size:14px}h3{margin-top:2.5em}p{max-width:780px}'+
         'nav a{display:inline-block;padding:7px 16px;background:#e1eed6;margin:3px;border-radius:10px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,43%),1fr));gap:22px 14px}'+
         '.card{display:flex;flex-direction:column;gap:3px}img{background:#e2ecda;width:100%;aspect-ratio:1/1.96;object-fit:contain;border-radius:14px}em{font-style:normal;color:#925414}'+
         '#s1024~section{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}#s1024~section img{aspect-ratio:4/3}#s768~section:not(#s1024~section) img{aspect-ratio:3/4}</style>'+
-        '<body id="top"><h1>奶家农场 1.1.20 · 操作对照</h1><p>来自独立 Chrome 环境中的 Cocos Web 运行画面。点图查看原始截图。旧档由历史代码按测试条件生成，生产等待使用模拟时钟。羊驼绒的两条结算分支分别使用同一起点的独立副本。</p>'+
+        '<body id="top"><h1>奶家农场 1.1.21 · 操作对照</h1><p>来自独立 Chrome 环境中的 Cocos Web 运行画面。点图查看原始截图。旧档由历史代码按测试条件生成，生产等待使用模拟时钟。羊驼绒的两条结算分支分别使用同一起点的独立副本。</p>'+
         '<nav>'+nav.join('')+'<a href="after/steps.json">逐步操作与余额</a></nav>'+body.join('')+'</body></html>';
     fs.writeFileSync(path.join(parent,'index.html'),html);
 }
@@ -522,6 +631,10 @@ async function main(){
     let browser;
     try{
         browser=await chromium.launch({executablePath:process.env.V2_CHROME,headless:true,args:['--mute-audio']});
+        if(process.argv.includes('--hive-sources')){
+            assert.ok(!oldApiary);
+            return await honeySources(browser,origin,folder);
+        }
         const report={source:oldVersion,web:path.basename(root),before:legacy,browser:browser.version(),
             clock:'injected',input:'Chromium touch',runs:[]};
         for(const [width,height,inset] of screens){
@@ -538,6 +651,8 @@ async function main(){
                         assert.equal(backup,raw,'first migration checkpoint must survive every later write');
                     }
                 },inset);
+                if(!oldApiary&&title==='honey')
+                    await exercise(browser,origin,width,height,raw,sunflower,inset);
                 if(carry){
                     await exercise(browser,origin,width,height,carry.raw,async function reload(input){
                         const again=title==='milk'?milkRestart:fiberRestart;

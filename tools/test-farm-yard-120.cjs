@@ -220,7 +220,16 @@ async function full({page,hit,capture,read,drag,button},log){
     }
     if(film)await stopMovie(page,'try-on');
     await hit('yard-plate');assert.equal(await view(),'yard');
-    await drag([0,181]);assert.ok(await page.evaluate(()=>farm().album.small.toast<0));
+    // The old [0,181] tap crosses the walking frog on the new bridge.
+    // Verify a real tap on unoccupied lawn, outside the picnic and the three actors.
+    const clear=await page.evaluate(()=>{
+        const f=farm(),point=f.hive?[0,-242]:[0,181];
+        const hit=f.buttons.find(b=>Math.abs(b.x-point[0])<=b.w/2&&Math.abs(b.y-point[1])<=b.h/2);
+        return {point,id:hit?.id};
+    });
+    assert.equal(clear.id,'modal-out');
+    assert.ok(await page.evaluate(()=>farm().album.small.toast>=0));
+    await drag(clear.point);assert.ok(await page.evaluate(()=>farm().album.small.toast<0));
     await hit('yard-basket');assert.equal(await view(),'picnic');
     await hit('album-play');
     await page.waitForFunction(()=>farm().album.overlay.active&&farm().touring);

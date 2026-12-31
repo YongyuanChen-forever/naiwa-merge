@@ -26,7 +26,7 @@ export function picnicTexture(receive:(texture:Texture2D|null)=>void){
     orchardTexture('picnic-grove',receive);
 }
 type OrchardArt='milk-valley'|'picnic-grove'|'big-barn'|'meadow-friends'|'summer-harvest'|'barn-friends'|'hill-friends'|'barn-wings'|'bloom-friends'|'hill-harvest';
-// Both barns and the footpath share one painted texture. Keep the other
+// The red barn and the footpath share one painted texture. Keep the other
 // visits (shop, warehouse and tea table) free of meadow-only requests.
 export const meadowGround=['picnic-grove','big-barn','barn-wings','hill-harvest','summer-harvest'] as const;
 export function orchardTexture(asset:OrchardArt,receive:(texture:Texture2D|null)=>void){

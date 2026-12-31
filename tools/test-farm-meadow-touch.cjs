@@ -66,10 +66,11 @@ async function grazing(ui){
         assert.ok(fed.ranch.pens[3].readyAt>epoch);
         assert.deepEqual(fed.stock,before.stock);
         await wait(3500);await shot(page,'grass');
-        if(!short)await wait(25800);
+        if(!short)await wait(process.argv.includes('--baseline')?25800:60400);
         assert.deepEqual((await read()).houses,fed.houses);
         log.push(...await page.evaluate(()=>{clearInterval(observe);return track;}));
         write('movement',log);
+        if(!short&&!process.argv.includes('--baseline'))assert.ok(log.at(-1).ms-log[0].ms>=60000);
         assert.ok(log.some(s=>s.animals[3][2]));
         if(!short)for(let i=0;i<8;i++)if(i!==6){
             const x=log.map(s=>s.animals[i][0]),y=log.map(s=>s.animals[i][1]);
@@ -165,4 +166,5 @@ async function main(){
         else await run(grazing);
     });
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+module.exports={record};
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
