@@ -1,6 +1,6 @@
-# 合成奶家军 1.1.22
+# 合成奶家军 1.1.23
 
-本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.22。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
+本仓库根目录是以 1.1.8 微信上传包为基线的 Cocos Creator 3.8.8 工程。当前客户端与微信工程版本为 1.1.23。原版微信构建脚本会校验工程目录名。**请将仓库克隆到名为 naiwa-1.1.8 的文件夹**，否则构建末尾的启动校验会失败。
 
 ~~~powershell
 git clone https://github.com/YongyuanChen-forever/naiwa-merge.git naiwa-1.1.8
@@ -10,10 +10,14 @@ Set-Location -LiteralPath .\naiwa-1.1.8
 在 Windows 工程根目录运行以下命令。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-22-final
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.ps1 -Target wechatgame -OutputName wechatgame-naiwa-1-1-23-final
 ~~~
 
-可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-22-final。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
+可用 -CreatorPath 指定本机 Creator 可执行文件。构建成功后，微信开发者工具导入 build/wechatgame-naiwa-1-1-23-final。客户端版本取自 assets/scripts/physics-v2/NaiwaRelease.ts，package.json 的历史工程字段沿用打包时的原值。
+
+## 1.1.23 农场主界面背景
+
+田地恢复 1.1.20 的村庄原画与镜头比例。宽屏在原画之外保留两侧补景，小院与牧场沿用 1.1.22。
 
 ## 1.1.22 河畔绿荫
 
@@ -33,7 +37,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-NaiwaGame.
 
 河畔小院默认浏览。进牧场时奶蛙从桥尾踏上草甸，路口分别通往两舍。小舍和大舍分别升级，扩建只开放领养资格。每两小时恢复一份草，满额停计。大动物可以用草或可用作物喂养。牧舍、餐单、每日和熟客交易共用同一份库存。
 
-普通工程会升级本地旧存档。仅体验交易或做破坏性回归，请使用独立调试工程 `naiwa-lab-testonly-1.1.22`，不要在正式存档测试降级。
+普通工程会升级本地旧存档。仅体验交易或做破坏性回归，请使用独立调试工程 `naiwa-lab-testonly-1.1.23`，不要在正式存档测试降级。
 
 ## 1.1.19 农场经营
 
@@ -126,7 +130,7 @@ node tools/test-farm-recovery.cjs build/farm-web
 node tools/test-farm-legacy-goat.cjs build/farm-web
 node tools/test-farm-tablet.cjs build/farm-web
 node tools/farm-lab/touch.cjs build/farm-web --release-share
-node tools/farm-lab/check-build.cjs release build/farm-web build/wechatgame-naiwa-1-1-22-final
+node tools/farm-lab/check-build.cjs release build/farm-web build/wechatgame-naiwa-1-1-23-final
 ~~~
 
 音效检查需要 FFmpeg。默认解码九个农场操作音效并按运行增益检查电平。只有显式运行 `node tools/farm-foley.cjs --write` 才重建这些音效。

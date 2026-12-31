@@ -287,7 +287,7 @@ async function exercise(browser, origin, width, height, saved, inset,dpr,dir,lab
             assert.equal(await page.evaluate(()=>farm().page),target);
         }
         await goHome();
-        if(['1.1.18','1.1.19','1.1.20','1.1.21','1.1.22'].includes(label)){
+        if(['1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23'].includes(label)){
             // Keep these fault injections separate from the timing sample. No network or
             // save is touched. The recognizer must discard a tap when the world changed.
             await drag([158,280]);
@@ -323,7 +323,7 @@ async function exercise(browser, origin, width, height, saved, inset,dpr,dir,lab
         assert.deepEqual(errors,[]);
         assert.equal(result.misfires,0);
         assert.ok(!sample.some(d=>!d.opened||d.wrong));
-        if(['1.1.18','1.1.19','1.1.20','1.1.21','1.1.22'].includes(label)){
+        if(['1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23'].includes(label)){
             assert.ok(!jitter.some(d=>!d.opened||d.wrong),'slight movement should remain on target');
             assert.ok(!sample.some(d=>!Number.isFinite(d.feedback)),'every hot tap has press feedback');
             for(const [name,t] of Object.entries(result.hot)){

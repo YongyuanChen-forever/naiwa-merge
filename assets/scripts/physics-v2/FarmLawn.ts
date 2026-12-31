@@ -18,7 +18,56 @@ function knit(node:Node){
     const span=screen.windowSize.width/view.getScaleX()/(stage?.scale.x||1)/2;
     const extra=Math.max(0,span+76-683);
     const barn=node.name==='RiverVista';
-    if(node.name==='Meadow'){
+    if(node.name==='FieldView'){
+        // The field keeps the 1.1.20 painting at its original projection.
+        // Outside it, retain the wide riverbanks and the newer yard below.
+        const top=590*2/3-27;
+        const height=(v:number)=>(768-v)*(590*4/3)/1532-27;
+        // The sides of the painting end inside two rows of fruit trees.
+        // Complete the outer crowns with the opposite *edge*, upright and
+        // unflipped. Both strips stay behind the centre, clear of the river.
+        for(const side of [-1,1]){
+            // Source scanline, outer contour, matching height on the other bank.
+            const join=side<0?[
+                [395,28,364],[419,58,398],[464,86,456],[554,89,563],
+                [586,91,600],[671,96,682],[753,76,733],[806,83,786],
+                [914,96,913],[993,97,995],[1060,100,1068],[1100,96,1099],[1113,80,1115]
+            ]:[
+                [399,25,396],[426,36,418],[463,80,451],[549,96,532],
+                [611,102,588],[637,94,618],[720,90,734],[762,87,780],
+                [883,94,898],[944,97,955],[1021,106,1042],[1085,98,1098],[1107,80,1117]
+            ];
+            patch(2,join.length-1,(i,j)=>{
+                const [v,w,line]=join[j],k=side>0?i:2-i;
+                const start=line>710?269:line>580?276:282;
+                const x=[start,start+w-15,start+w][k];
+                const u=1+(x-start)*1.95;
+                return [side*x,height(line),side>0?u:1152-u,v,k===2||!j||j===join.length-1?0:1];
+            });
+        }
+        // In wide views join above the treetops, between the two cloud banks.
+        const wide=span>265;
+        const sky=wide?131:292;
+        // Height, half width, blend width, opening onto the picnic lawn.
+        const rows=[
+            [780,sky,52,0],[top,sky,52,0],[295,sky,50,0],
+            [257,wide?158:292,41,0],[225,wide?221:260,38,0],[199,271,25,0],
+            [181,295,12,0],[159,295,10,0],[-177,295,10,0],[-197,295,10,0],
+            [-207,276,21,0],[-224,246,12,0],[-247,220,12,0],[-285,208,12,0],
+            [-302,189,16,0],[-315,180,18,0],[-332,190,22,110],
+            [-364,243,34,139],[-393,258,37,150],[-441,272,48,154],[-468,271,53,167]
+        ];
+        patch(7,rows.length-1,(i,j)=>{
+            const [y,w,blend,gap]=rows[j];
+            const half=Math.max(2,gap);
+            const x=[-w,-w+blend,-half-14,-half,half,half+14,w-blend,w][i];
+            const near=Math.max(0,-332-y);
+            const v=j===0?1:768-(y+near*.355+27)*1532/(590*4/3);
+            const u=576+(x-Math.sign(x)*Math.max(0,Math.abs(x)-185)*Math.min(1,near/30)*.28)*1152/590;
+            const clear=i===0||i===7||j===rows.length-1||(gap>0&&(i===3||i===4));
+            return [x,y,Math.min(1151,Math.max(1,u)),v,clear?0:1];
+        });
+    }else if(node.name==='Meadow'){
         // Each overlapping cell is a broad sample of unplanted grass. The
         // edge reaches full alpha before the preceding opaque cell ends.
         for(let j=0;j<3;j++)for(let i=0;i<5;i++){
@@ -112,11 +161,12 @@ class ValleyLawn extends Sprite {
         const {vb,vertexOffset}=data.chunk;
         const [width,height]=this.node.name==='Lawn'?[720,720]:
             this.node.name==='RiverVista'||this.node.name==='Banks'?[1536,1024]:[1152,1536];
+        const field=this.node.name==='FieldView';
         const absolute=Uint16Array.from(indices,i=>i+vertexOffset);
         for(let i=0,k=0;i<vertices.length;i++,k+=data.floatStride){
             const [,,x,y,a=1,l=1]=vertices[i];
             vb[k+3]=x/width;vb[k+4]=y/height;
-            vb[k+5]=l*.975;vb[k+6]=l;vb[k+7]=l;vb[k+8]=a;
+            vb[k+5]=field?l:l*.975;vb[k+6]=l;vb[k+7]=l;vb[k+8]=a;
         }
         let scale=0,x=0,y=0;
         this._assembler={
@@ -129,10 +179,17 @@ class ValleyLawn extends Sprite {
                 // The valley only pans and zooms. Reproject when the lens moves.
                 if(scale!==m.m00||x!==m.m12||y!==m.m13){
                     scale=m.m00;x=m.m12;y=m.m13;
+                    // Resolve the camera after the preloaded scenery is reparented.
+                    // Fade out before arriving in the yard, including manual pans.
+                    const camera=field?this.node.parent?.parent:null;
+                    const pan=camera?camera.position.y/camera.scale.y:0;
+                    const orchard=Math.min(1,Math.max(0,(340-pan)/75));
+                    const bank=Math.min(1,Math.max(0,1-pan/72));
                     for(let i=0,k=0;i<vertices.length;i++,k+=data.floatStride){
                         vb[k]=vertices[i][0]*scale+x;
                         vb[k+1]=vertices[i][1]*m.m05+y;
                         vb[k+2]=m.m14;
+                        if(field)vb[k+8]=(vertices[i][4]??1)*(vertices[i][1]<-285?bank:orchard);
                     }
                 }
                 meshBuffer.iData.set(absolute,meshBuffer.indexOffset);

@@ -32,7 +32,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
             data:{self:{...f,ranch},homes:[f,f,f],season:at,visit:at}});
         fixtures.push({name:realKey,value});
     }
-    if(width===430)fixtures.push({name:(release?'':'naiwa.lab.122:app:')+classic+':save',value:settlement});
+    if(width===430)fixtures.push({name:(release?'':'naiwa.lab.123:app:')+classic+':save',value:settlement});
     const context=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true,deviceScaleFactor:width>=768?1.5:2,
         storageState:{cookies:[],origins:[{origin,localStorage:fixtures}]}});
     try{
@@ -46,7 +46,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
                 const original=Storage.prototype[op];
                 Storage.prototype[op]=function(k,...rest){
                     if(/^(naiwa\.|fruit-billion-physics-v3\.)/.test(k))keysSeen.push(k);
-                    if(op==='setItem'&&window.refuseTestWrite&&k==='naiwa.lab.122:active')
+                    if(op==='setItem'&&window.refuseTestWrite&&k==='naiwa.lab.123:active')
                         throw new DOMException('Synthetic test quota','QuotaExceededError');
                     return original.call(this,k,...rest);
                 };
@@ -76,7 +76,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
                 };
                 window.canvasLab=()=>ccLab.director.getScene()?.getChildByName('Canvas');
                 window.hubLab=()=>canvasLab()?.getComponent('NaiwaPreviewBootstrap')?.maps;
-                window.readLab=()=>JSON.parse(JSON.parse(localStorage.getItem('naiwa.lab.122:active')).raw).data.self;
+                window.readLab=()=>JSON.parse(JSON.parse(localStorage.getItem('naiwa.lab.123:active')).raw).data.self;
                 window.pointLab=target=>{
                     const c=canvasLab(),stage=c.getChildByName(target.classic?'NaiwaPreviewStage':'IslandStage').getComponent(ccLab.UITransform);
                     const button=typeof target==='string'?hubLab().lab.buttons.find(b=>b.id===target):target;
@@ -121,7 +121,7 @@ async function exercise(browser,origin,width,height,capsule,bottom){
         const check=async()=>{
             const state=await page.evaluate(keys=>({keys:[...new Set(keysSeen)],real:keys.map(k=>localStorage[k])}),protectedKeys);
             assert.deepEqual(state.real,protectedKeys.map(()=>sentinel));
-            assert.ok(state.keys.length&&state.keys.every(k=>k.startsWith('naiwa.lab.122:')),JSON.stringify(state));
+            assert.ok(state.keys.length&&state.keys.every(k=>k.startsWith('naiwa.lab.123:')),JSON.stringify(state));
             assert.deepEqual(errors,[]);
         };
         const entry=async()=>{

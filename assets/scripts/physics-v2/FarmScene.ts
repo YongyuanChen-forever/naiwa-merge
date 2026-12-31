@@ -252,6 +252,7 @@ export class FarmLandscape {
             mountLawn(scenery,frame('riverbanks'),'Banks');
             mountLawn(scenery,village,'Dairy');
             mountLawn(scenery,frame('riverside'));
+            mountLawn(scenery,village,'FieldView');
             picnicGarden(uiNode(scenery,'GardenPath').addComponent(Graphics));
         }
         this.scenery.setSiblingIndex(0);
