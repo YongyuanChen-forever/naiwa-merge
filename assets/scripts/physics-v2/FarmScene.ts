@@ -4,7 +4,7 @@ import {fillBox,paint,title,uiNode} from '../render/UIPrimitives';
 import type {NaiwaTheme} from './view/NaiwaTheme';
 import {areaLevel,areaCost,type Farm} from './FarmCore';
 import {buildings,facade,FarmLens,PAINT_ORDER,PICNIC_SITE,signsVisible,hostVisible} from './FarmLens';
-import {dot,oval,plot,picnicGarden} from './FarmArt';
+import {dot,oval,plot,fieldPath,picnicGarden} from './FarmArt';
 import {hitsCrop} from './FarmCrops';
 import {FarmCareFx} from './FarmCareFx';
 import {orchardTexture} from './FarmAssets';
@@ -111,6 +111,7 @@ export class FarmScene {
     dispose(){this.clearFeedback();this.landscape.dispose();}
     position(){
         const l=this.lens;this.world.setPosition(l.x,l.y);this.world.setScale(l.zoom,l.zoom,1);
+        this.landscape.showGarden(l.y/l.zoom>84);
         this.guide.active=hostVisible(l.y,l.zoom);
         for(const sign of this.signs)sign.active=!this.visiting&&signsVisible(l.y,l.zoom);
     }
@@ -121,6 +122,7 @@ export class FarmScene {
         const x=-PICNIC_SITE.x*1.28,y=-PICNIC_SITE.y*1.28-68;
         this.world.setPosition(l.x+(x-l.x)*q,l.y+(y-l.y)*q);
         this.world.setScale(z,z,1);
+        this.landscape.showGarden(this.world.position.y/z>84);
         this.guide.active=hostVisible(this.world.position.y,z);
         for(const sign of this.signs)sign.active=!this.visiting&&signsVisible(this.world.position.y,z);
     }
@@ -215,6 +217,14 @@ export class FarmLandscape {
     private readonly terrain=['milk-valley','riverbanks','riverside'] as const;
     private readonly textures=new Map<string,Texture2D>();
     private scenery:Node|null=null;
+    private path?:Node;
+    private garden?:Node;
+    showGarden(visible:boolean){
+        if(this.path&&this.garden){
+            this.path.active=!visible;
+            this.garden.active=visible;
+        }
+    }
     private readonly frames:SpriteFrame[]=[];
     private stopped=false;
     loading=false;
@@ -251,11 +261,15 @@ export class FarmLandscape {
             mountLawn(scenery,village,'Meadow');
             const banks=frame('riverbanks');
             mountLawn(scenery,banks,'Banks');
-            mountLawn(scenery,banks,'YardGrass');
             mountLawn(scenery,village,'Dairy');
+            mountLawn(scenery,village,'YardGrass');
             mountLawn(scenery,frame('riverside'));
             mountLawn(scenery,village,'FieldView');
-            picnicGarden(uiNode(scenery,'GardenPath').addComponent(Graphics));
+            this.path=uiNode(scenery,'FieldPath');
+            this.garden=uiNode(scenery,'GardenPath');
+            fieldPath(this.path.addComponent(Graphics));
+            picnicGarden(this.garden.addComponent(Graphics));
+            this.showGarden(false);
         }
         this.scenery.setSiblingIndex(0);
     }

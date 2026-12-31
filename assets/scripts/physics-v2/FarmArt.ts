@@ -206,7 +206,7 @@ export function lensArt(g:Graphics,x:number,y:number,reset:boolean,zoomed:boolea
 }
 
 // Small stones lead away from the bridge. Keep the border out of the blanket's tap area.
-export function picnicGarden(g:Graphics){
+export function fieldPath(g:Graphics){
     // Shallow facets, traces of grass and a gap at the lantern.
     for(const [x,y,r] of [[127,-326,8],[135,-338,10],[141,-350,9],[145,-367,11],
         [140,-382,9],[112,-445,11],[95,-470,14],[69,-491,15]]){
@@ -219,5 +219,27 @@ export function picnicGarden(g:Graphics){
     }
     for(const [x,y] of [[-92,-476],[-65,-560],[117,-508],[-12,-530],[24,-605],[-145,-505],[136,-426]]){
         sprout(g,x,y,-3,4,'#AABB30');sprout(g,x,y,5,6,'#B6C631');
+    }
+}
+
+// Small stones lead away from the bridge. Keep the border out of the blanket's tap area.
+export function picnicGarden(g:Graphics){
+    for(const [x,y,r] of [[130,-328,10],[138,-341,12],[139,-357,9],[137,-373,10],[132,-390,9],[122,-406,7]]){
+        oval(g,x,y-1,r+2,r*.55,'#7E9627',146);
+        fillBox(g,x,y,r*2,r,4,'#988255');
+        fillBox(g,x-.5,y+1.7,r*2,r,4,'#FFF2CD');
+        fillBox(g,x-.5,y+1,r*2-1,r-1,4,'#DBC59A');
+        oval(g,x-r*.31,y+2,r*.24,.9,'#FFF2CD');
+    }
+    for(const [x,y,r] of [[-156,-398,8],[-146,-385,6],[-121,-364,5],[156,-358,6],[165,-375,8],
+        [-132,-447,8],[-116,-453,6],[-99,-457,5],[93,-460,6],[109,-455,7],[125,-449,4]]){
+        sprout(g,x,y,-1.6*r,1.2*r,'#609D2B');
+        sprout(g,x,y,1.7*r,r,'#87B823');
+        sprout(g,x,y,.3*r,1.8*r,'#A6C937');
+        for(let i=0;i<6;i++){
+            const a=i*Math.PI/3;
+            dot(g,x+Math.cos(a)*.65*r,y+r*(1.46+.55*Math.sin(a)),.38*r,milk);
+        }
+        dot(g,x,y+1.46*r,.42*r,'#FFBC26');
     }
 }

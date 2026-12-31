@@ -37,7 +37,7 @@ function fixture(){
     };
     const start=()=>new FarmLab(backing,()=>wall);
     return {lab:start(),database,backing,start,tick:ms=>wall+=ms,check(){
-        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.124:')));
+        assert.ok(touched.length&&touched.every(k=>k.startsWith('naiwa.lab.125:')));
         protectedKeys.forEach((k,i)=>assert.equal(database.get(k),'private fixture '+i));
     }};
 }
@@ -128,7 +128,7 @@ test('failed load or save never opens a real key and recovery can replace a brok
     assert.deepEqual(database,old);
     backing.reject=false;b.retry();
     assert.equal(b.issue,undefined);
-    database.set('naiwa.lab.124:active','{bad clock');
+    database.set('naiwa.lab.125:active','{bad clock');
     assert.equal(start().open().issue,'read-failed');
     lab.restore();
     assert.equal(start().open().issue,undefined);

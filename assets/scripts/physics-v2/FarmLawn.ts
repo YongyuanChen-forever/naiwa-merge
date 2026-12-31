@@ -68,41 +68,110 @@ function knit(node:Node){
             return [x,y,Math.min(1151,Math.max(1,u)),v,clear?0:1];
         });
     }else if(node.name==='YardGrass'){
-        // Take the short blades between the fence and flower beds from
-        // the river painting. More texels per world unit at the far bank
-        // keep distant tufts small. The near ones grow towards the viewer.
-        const bands=[
-            // depth, height, stride, lateral offset, texels per unit
-            [337,110,120,-56,3.08],[421,110,129,-104,2.91],
-            [505,119,140,-37,2.73],[598,130,154,-95,2.52],
-            [702,135,161,-22,2.38],
+        // The 1.1.17 near bank. Preserve the original 590-unit projection
+        // through the bridge and pick up the present wide river at the sides.
+        const bank=[[276,183],[303,207],[321,236],[357,294],[407,294],[420,294]];
+        patch(5,bank.length-1,(i,j)=>{
+            const [depth,w]=bank[j],x=[-w,-w+31,-145,145,w-31,w][i];
+            const a=i&&i!==5&&j&&j!==bank.length-1?1:0;
+            return [x,-depth,576+x*1152/590,768+(depth-27)*1532/(590*4/3),a];
+        });
+
+        // A canopy comprises upright painted branches from the original near
+        // hedge. Vertex pairs trace the upper leaves in milk-valley.jpg.
+        // Unlike the old 192px-tall mirrored strip, no branch is elongated.
+        const reach=Math.min(612,span/1.30+36);
+        const hedge=[
+            [2,1245],[55,1266],[103,1307],[156,1337],[207,1382],[246,1394],
+            [294,1394],[334,1371],[380,1403],[440,1456],[519,1457],[585,1482],
+            [640,1436],[700,1404],[753,1425],[800,1450],[841,1439],[905,1386],
+            [961,1342],[1001,1362],[1044,1362],[1084,1351],[1123,1340],[1150,1339],
         ];
-        const reach=span/1.28+118;
-        const meadow={u:584,v:346,width:437,height:351};
-        for(const [k,[top,h,step,left,rate]] of bands.entries()){
-            const maxDensity=Math.min(meadow.width/(step+21),meadow.height/h);
-            for(let i=Math.floor((-reach-left)/step);i*step+left<reach;i++){
-                const x=left+i*step;
-                // Stagger neighbouring samples vertically as well as laterally.
-                // Step stays fixed across each row so the overlaps cannot open.
-                const phase=i*2.34+k*5.06;
-                const shift=k===0?0:Math.sin(phase+1)*11;
-                const density=Math.min(maxDensity,rate*(.965+.035*Math.cos(phase)));
-                const u=meadow.u+(meadow.width-(step+21)*density)*(.5+.5*Math.sin(i*4.2+k));
-                const v=meadow.v+(meadow.height-h*density)*(.5+.5*Math.cos(phase+2.4));
-                patch(3,3,(s,t)=>{
-                    const dx=[0,21,step,step+21][s],dy=[0,23,h-26,h][t];
-                    const edge=Math.max(0,Math.min(1,(reach-Math.abs(x+dx))/75));
-                    // Feather both outgoing edges too, so partially transparent
-                    // neighbours never reveal a straight cut in the lawn.
-                    const rim=s===0||s===3||t===0||t===3;
-                    const a=rim?0:.84+.16*Math.sin(phase+s*1.6+t*1.8);
-                    const light=.985+.027*Math.sin(phase+s*.78+t);
-                    const y=top+dy+shift*Math.sin((x+dx)*.017+k);
-                    return [x+dx,-y,u+dx*density,v+dy*density,a*edge,light];
+        const clump=(from:number,to:number,center:number,foot:number,size:number,tone:number)=>{
+            const mid=(hedge[from][0]+hedge[to][0])/2;
+            if(Math.abs(center)>reach+(hedge[to][0]-mid)*size)return;
+            const segments=Math.ceil((to-from)/2);
+            patch(segments+2,3,(i,j)=>{
+                const k=Math.max(0,Math.min(segments,i-1));
+                const [src,tip]=hedge[Math.min(to,from+2*k)];
+                const u=src+(i===1?18:i===segments+1?-18:0);
+                const v=[tip,tip+10,1512,1534][j];
+                const edge=i===0||i===segments+2||j===0||j===3;
+                return [center+(u-mid)*size,-foot+(1534-v)*size,u,v,edge?0:1,tone];
+            });
+        };
+        // Shade beneath the crowns. Each incoming row and column reaches
+        // full coverage before the preceding one ends. This keeps the bright
+        // field from shining through between branches at any camera scale.
+        const n=Math.ceil(reach/161);
+        for(let row=0;row<8;row++){
+            for(let i=-n;i<=n;i++){
+                const x=i*161+(row%2?39:-19);
+                patch(2,2,(s,t)=>{
+                    const u=[0,28,309][s],v=[0,13,97][t];
+                    const depth=386+row*50+v*.61;
+                    return [x+(u-154)*.61,-depth,597+u,1437+v,s&&t?1:0,.68];
                 });
             }
         }
+        // Start and end each sample between flowers. The far hedge turns
+        // along the near bank, past the edges of the 590-unit painting.
+        for(const dir of [-1,1]){
+            for(let i=0;i*141+197<reach;i++){
+                const x=dir*(i*141+299),offset=12*Math.sin(x*.19);
+                clump(6,16,x-31,405+offset,.48,.98);
+                clump(11,16,x+21,393-offset,.52,.98);
+                clump(2,9,x+48,437+offset,.43,.99);
+                clump(11,16,x-31,440+offset,.51,.89);
+                for(let j=0;j<6;j++){
+                    const l=(i*3+j+(dir+1))%5;
+                    clump([2,11,6,14,8][l],[9,16,15,23,13][l],x+Math.sin(i*5+j)*26,
+                        501+j*60+dir*11+offset,.46+.018*j,.88-.042*j);
+                }
+            }
+        }
+        // The first row surrounds the daisies, the rest follows the hillside
+        // down the screen. Keep the walking area open between the branches.
+        for(const [a,b,x,y,scale,light] of [
+            [0,9,-205,486,.47,1],[14,23,203,478,.47,.97],
+            [6,16,-33,501,.45,.99],[11,16,62,503,.5,.97],
+            [11,16,-134,526,.51,.90],[6,13,162,538,.47,.95],
+            [6,9,-71,553,.47,.90],[8,16,-25,540,.43,.93],
+            [2,9,160,590,.49,.95],[11,16,69,564,.49,.82],
+            [14,23,-166,585,.51,.83],[6,12,-74,614,.50,.89],
+            [8,16,199,632,.56,.84],[11,16,4,615,.49,.88],
+            [6,9,54,639,.55,.84],[0,8,-170,703,.49,.86],
+            [6,16,121,678,.54,.87],[11,16,-100,677,.49,.83],
+            [6,9,-29,663,.49,.83],[11,16,71,700,.54,.77],
+            [8,14,-8,719,.52,.79],[14,23,84,765,.47,.83],
+            [6,15,-116,758,.54,.77],[6,15,182,813,.56,.70],
+            [11,16,-40,804,.57,.73],
+        ])clump(a,b,x,y,scale,light);
+
+        // Rounded edge of PicnicLawn from 1.1.17. Trace the same quadratic
+        // and cubic curves, in world space, with a soft one-leaf transition.
+        const edge:number[][]=[[-158,414]];
+        const arc=(...p:number[])=>{
+            const [x,y]=edge[edge.length-1];
+            for(let i=1;i<=8;i++){
+                const t=i/8,s=1-t;
+                const axis=(a:number,k:number)=>p.length===4
+                    ?s*s*a+2*t*s*p[k]+t*t*p[k+2]
+                    :s*s*s*a+3*t*s*s*p[k]+3*t*t*s*p[k+2]+t*t*t*p[k+4];
+                edge.push([axis(x,0),axis(y,1)]);
+            }
+        };
+        arc(-158,398,-146,387);arc(-148,373,-129,367);
+        arc(-74,318,63,348,105,316);arc(139,318,154,331,155,357);
+        arc(163,362,163,375);arc(183,404,150,443,104,451);
+        arc(48,468,43,488,-25,479);arc(-70,478,-94,453,-119,451);arc(-152,439,-158,414);
+        patch(edge.length-1,4,(i,j)=>{
+            const radius=[0,.52,.9,.99,1.025][j];
+            const x=edge[i][0]*radius,depth=(edge[i][1]-405)*radius;
+            const density=2.23-depth*.0024;
+            return [x,-405-depth,576+x*density,780+depth*2.18,
+                [1,1,1,.93,0][j],.957];
+        });
     }else if(node.name==='Meadow'){
         // Each overlapping cell is a broad sample of unplanted grass. The
         // edge reaches full alpha before the preceding opaque cell ends.
@@ -208,12 +277,12 @@ class ValleyLawn extends Sprite {
         }
         const field=this.node.name==='FieldView',grass=this.node.name==='YardGrass';
         const [width,height]=this.node.name==='Lawn'?[720,720]:
-            grass||this.node.name==='RiverVista'||this.node.name==='Banks'?[1536,1024]:[1152,1536];
+            this.node.name==='RiverVista'||this.node.name==='Banks'?[1536,1024]:[1152,1536];
         const absolute=Uint16Array.from(indices,i=>i+vertexOffset);
         for(let i=0,k=0;i<vertices.length;i++,k+=data.floatStride){
             const [,,x,y,a=1,l=1]=vertices[i];
             vb[k+3]=x/width;vb[k+4]=y/height;
-            vb[k+5]=field?l:l*.975;vb[k+6]=l;vb[k+7]=l;vb[k+8]=a;
+            vb[k+5]=field||grass?l:l*.975;vb[k+6]=l;vb[k+7]=l;vb[k+8]=a;
         }
         let scale=0,x=0,y=0,visible=true;
         this._assembler={
